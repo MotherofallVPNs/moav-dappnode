@@ -1,0 +1,32 @@
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm/
+.yarn/
+dist/
+coverage/
+*.tsbuildinfo
+
+# dappnodesdk build artifacts
+build_*/
+*.tar.xz
+*.txz
+docker-compose-tmp.yml
+dappnode_package-tmp.json
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+keystore/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
