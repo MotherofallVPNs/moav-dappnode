@@ -3,6 +3,12 @@
 Status: investigation only. No code written, no repo created, nothing pushed.
 Date: 2026-11-19. Waiting on Shayan's approval of the plan in section G.
 
+> **Updated 2026-11-19, after decisions and source research.** This brief is the investigation record. Three things have moved on since it was written:
+>
+> 1. **WireGuard is dropped from the DappNode package.** AmneziaWG is the only tunnel protocol. Sections A.6, B.1, B.3, B.4 and G.2 are updated below. Section C and the WireGuard rows in F are left as written: they explain why DappNode's WireGuard package was never an option, and the MoaV-core WireGuard container they discuss is simply not packaged. MoaV core still ships WireGuard for non-DappNode deployments.
+> 2. **Most of G.4 is answered.** Questions 1, 3, 4, 5, 7, 8 and 10 were settled from DappNode's source in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Where that file contradicts an **[inferred]** note here, it wins. The main correction is E.3: a compose port range is reduced to its first port at install, so the "1000 UPnP forwards" concern does not arise, and ports must be listed one by one.
+> 3. **Decisions are in [DECISIONS.md](DECISIONS.md)**, which wins over this file.
+
 ## 0. Summary
 
 **Verdict: feasible, but it is a port, not a repackage.** MoaV's `docker-compose.yml` cannot be used on DappNode as it stands. Three things MoaV relies on are forbidden for normal DappNode packages: host bind mounts, the Docker socket, and custom or host networking. The work is mostly in MoaV's control plane (bootstrap, user add/revoke, reload), not in the protocols.
@@ -95,19 +101,18 @@ MoaV compose keys with **no DappNode equivalent**: `read_only`, `tmpfs`, `mem_li
 ```
 DAppNodePackage-moav/
 ├── dappnode_package.json
-├── docker-compose.yml            # under 10 KB, about 8 services
+├── docker-compose.yml            # under 10 KB, 7 services
 ├── setup-wizard.yml
 ├── getting-started.md
 ├── disclaimer.md
 ├── avatar.png
 ├── prometheus-targets.json
-├── singbox-grafana-dashboard.json   (+ xray, wireguard, amneziawg, telemt, overview)
+├── singbox-grafana-dashboard.json   (+ xray, amneziawg, telemt, overview)
 ├── notifications.yaml            # later phase
 ├── build/
 │   ├── admin/Dockerfile          # controller: bootstrap + admin UI + user scripts
 │   ├── singbox/Dockerfile
 │   ├── xray/Dockerfile
-│   ├── wg/Dockerfile
 │   ├── awg/Dockerfile
 │   ├── wstunnel/Dockerfile
 │   ├── telemt/Dockerfile
@@ -125,6 +130,8 @@ The Dockerfiles should pull MoaV at a pinned tag (`upstream` in the manifest) an
 
 From `lib/bootstrap.sh` (`cmd_domainless`) and the README protocol table: Reality, XHTTP, Shadowsocks-2022, Snell, WireGuard, AmneziaWG, WireGuard over wstunnel, Telegram MTProxy, GooseRelay (opt-in), admin UI (self-signed), Conduit, Snowflake. Disabled: Trojan, AnyTLS, Hysteria2, TrustTunnel, CDN, and all four DNS tunnels.
 
+**On DappNode, by decision:** WireGuard and WireGuard over wstunnel are left out. The package ships AmneziaWG and AmneziaWG over wstunnel instead.
+
 ### B.2 The real problem: MoaV's control plane assumes a host
 
 | MoaV today | Why it fails on DappNode |
@@ -141,7 +148,7 @@ From `lib/bootstrap.sh` (`cmd_domainless`) and the README protocol table: Realit
 So MoaV needs a "no Docker access" runtime mode. That is worth having upstream anyway (it is the same thing Podman or Kubernetes would need). The pieces:
 
 1. **Controller container.** `admin` runs the bootstrap logic idempotently at start, then serves the admin UI and runs the user scripts. It writes rendered configs into shared named volumes.
-2. **File-triggered reload.** Each protocol container watches its config in the shared volume and reloads itself (`sing-box reload`, restart xray, `wg syncconf`, `awg syncconf`). No `docker exec`. The codebase already moved in this direction for the exporters (`publish_state()` in `scripts/wireguard-entrypoint.sh` replaced a Docker-socket read).
+2. **File-triggered reload.** Each protocol container watches its config in the shared volume and reloads itself (`sing-box reload`, restart xray, `awg syncconf`). No `docker exec`. The codebase already moved in this direction for the exporters (`publish_state()` in `scripts/wireguard-entrypoint.sh` replaced a Docker-socket read).
 3. **Status by probe.** The admin dashboard checks health over TCP/HTTP instead of listing containers.
 4. **Configurable peer hostnames.** Replace hardcoded service names with env values so they can be set to `singbox.moav.dappnode` and so on.
 5. **Protocol toggles as env.** `ENABLE_*` per service. A disabled service's entrypoint idles instead of exiting.
@@ -150,20 +157,21 @@ So MoaV needs a "no Docker access" runtime mode. That is worth having upstream a
 
 | DappNode service | MoaV source | Host ports (default) | Caps and devices | Notes |
 |---|---|---|---|---|
-| `admin` (main service) | `admin`, `bootstrap`, user scripts | **none** | default | UI at `http://moav.dappnode`. Must not be host-mapped, or UPnP publishes it to the internet |
+| `admin` (main service) | `admin`, `bootstrap`, user scripts | **none** | default | UI at `http://moav.public.dappnode` (`http://moav.dappnode` under the `dnp` registry). Must not be host-mapped, or UPnP publishes it to the internet |
 | `singbox` | `sing-box` | 443/tcp, 8388/tcp+udp, 8389/tcp | `NET_BIND_SERVICE`; check whether `NET_ADMIN` is really needed | Reality, Shadowsocks-2022, Snell |
 | `xray` | `xray` | 2096/tcp | none | XHTTP + Reality |
-| `wg` | `wireguard` | **51822/udp** | `NET_ADMIN` | Kernel WG in the container's own netns |
-| `awg` | `amneziawg` | 51821/udp | `NET_ADMIN`, `/dev/net/tun` | Userspace amneziawg-go |
-| `wstunnel` | `wstunnel` | 8080/tcp | none | Forwards to `wg.moav.dappnode:51820` |
+| `awg` | `amneziawg` | 51821/udp | `NET_ADMIN`, `/dev/net/tun` | Userspace `amneziawg-go`. The only tunnel protocol in the package. No `SYS_MODULE`, no `/lib/modules`, no `sysctls` |
+| `wstunnel` | `wstunnel` | 8080/tcp | none | Forwards to `awg.moav.public.dappnode:51821` through the existing `WSTUNNEL_RESTRICT` setting |
 | `telemt` | `telemt` | 993/tcp | `NET_BIND_SERVICE` | Telegram MTProxy |
-| `exporters` | 5 Python exporters | none | none | One container, ports 9102/9103/9586/9587/9104 |
+| `exporters` | 4 Python exporters | none | none | One container, ports 9102 (sing-box), 9103 (xray), 9587 (AmneziaWG), 9104 (telemt) |
 
-Dropped from the package: `certbot`, `decoy`, `dns-router`, `dnstt`, `slipstream`, `masterdns`, `trusttunnel` (all domain mode), `docker-proxy`, `prometheus`, `grafana`, `grafana-proxy`, `node-exporter`, `cadvisor` (see D), `geoip-updater` and `tor-geoip-updater` (fold the download into the entrypoints), `client`. `psiphon-conduit` and `snowflake` move to their own packages (see E).
+**No `wg` service.** WireGuard is dropped from the DappNode package by decision (DECISIONS.md, section 8). MoaV's `wireguard` container and its exporter (9586) are not packaged.
+
+Dropped from the package: `wireguard` and `wireguard-exporter` (by decision), `certbot`, `decoy`, `dns-router`, `dnstt`, `slipstream`, `masterdns`, `trusttunnel` (all domain mode), `docker-proxy`, `prometheus`, `grafana`, `grafana-proxy`, `node-exporter`, `cadvisor` (see D), `geoip-updater` and `tor-geoip-updater` (fold the download into the entrypoints), `client`. `psiphon-conduit` and `snowflake` move to their own packages (see E).
 
 Port notes specific to DappNode:
 
-- **51820/udp is taken** by DappNode's own WireGuard package (`DNP_WIREGUARD/docker-compose.yml`). MoaV WG needs a different default.
+- **51820/udp is taken** by DappNode's own WireGuard package (`DNP_WIREGUARD/docker-compose.yml`). With WireGuard dropped, the package no longer goes near it; AmneziaWG stays on 51821/udp.
 - **80 and 443/tcp are taken** when the HTTPS portal is installed (`DNP_HTTPS/docker-compose.yml`). Reality on 443 is the stealth default, so this is a wizard decision with a fallback port.
 - The wizard's `portMapping` target changes the host port, but **the container cannot see the result**. Bundles would advertise the wrong port. Follow the GnosisVPN package: keep host port equal to container port, and expose a matching `PORT_*` env for anyone who remaps.
 
@@ -171,7 +179,7 @@ Port notes specific to DappNode:
 
 Keep it short. Proposed fields:
 
-1. Protocols to enable: one enum field each for Reality, XHTTP, Shadowsocks, Snell, WireGuard, AmneziaWG, wstunnel, Telegram MTProxy (`environment` targets on the relevant services).
+1. Protocols to enable: one enum field each for Reality, XHTTP, Shadowsocks, Snell, AmneziaWG, wstunnel, Telegram MTProxy (`environment` targets on the relevant services).
 2. `REALITY_TARGET` with the existing guidance about avoiding famous targets.
 3. Public endpoint for client bundles: default "auto" from `_DAPPNODE_GLOBAL_HOSTNAME` (the node's `<hash>.dyndns.dappnode.io` name or its static IP), overridable.
 4. Initial user count.
@@ -308,7 +316,7 @@ moav-snowflake.public.dappnode.eth
 
 Work items:
 
-1. Host networking is not available, so use DappNode's ephemeral-port approach. Pick a smaller range than 1000 ports. **[inferred]** a 1000-port mapping creates 1000 UPnP forwards on renewal (`getPortsToOpen.ts` iterates every mapped port) and a proxy process per port; measure this on a real node before choosing the size.
+1. Host networking is not available, so use DappNode's ephemeral-port approach. Pick a smaller range than 1000 ports. **[inferred]** a 1000-port mapping creates 1000 UPnP forwards on renewal (`getPortsToOpen.ts` iterates every mapped port) and a proxy process per port; measure this on a real node before choosing the size. **Corrected by RESEARCH-ANSWERS.md Q7:** DAPPMANAGER reduces a compose range to its first port at install, so their package most likely publishes one port. Ours lists 64 ports individually.
 2. Fold the Tor geoip download into the entrypoint (no one-shot container).
 3. Apply the six dashboard changes from D.3 (only items 1 to 3 apply here).
 4. `requirements.notInstalledPackages: ["snowflake.public.dappnode.eth"]`, or a non-overlapping UDP range, so the two cannot fight over ports.
@@ -349,7 +357,7 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
    - `my.dappnode` and every package UI,
    - `http://api.wireguard.dappnode/dappnode_admin`, which returns the owner's admin VPN credentials with no authentication (`DNP_WIREGUARD/api/src/index.ts`; the README states it relies on the internal network trust model).
 
-   Required: reject RFC 1918, CGNAT `100.64.0.0/10`, link-local, loopback, ULA, plus `172.33.0.0/16` and `10.20.0.0/24`, in sing-box routing, xray routing, and as `iptables FORWARD` drops in the wg and awg containers. Make it default-on for the DappNode build and add a test.
+   Required: reject RFC 1918, CGNAT `100.64.0.0/10`, link-local, loopback, ULA, plus `172.33.0.0/16` and `10.20.0.0/24`, in sing-box routing, xray routing, and as `iptables FORWARD` drops in the wg and awg containers (on DappNode only `awg` is packaged). Make it default-on for the DappNode build and add a test.
 2. **Flat shared network.** MoaV's `moav_mgmt` isolation and service-private APIs disappear. The sing-box Clash API, xray API, telemt API (9091) and exporters become reachable by every package and every VPN-connected admin device. Bind what can be bound to localhost, keep secrets on the rest.
 3. **Environment variables are readable** by any package through `/env/<dnpName>` (B.4). No secrets in env.
 4. **UPnP opens whatever is host-mapped.** Never map the admin UI. Use `upnpDisable` for anything that must stay LAN-only.
@@ -388,7 +396,7 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
 
 **Phase 2: `moav` domainless MVP.** `admin` + `singbox` (Reality, Shadowsocks, Snell) + `xray` (XHTTP) + `exporters`, DMS dashboards, wizard, disclaimer, backup. No capabilities beyond `NET_BIND_SERVICE` at this stage, which makes the first review easy.
 
-**Phase 3: VPN family and Telegram.** `wg`, `awg`, `wstunnel`, `telemt`. Adds `NET_ADMIN` and the tun device. Also `moav-conduit` as a separate small package, and `notifications.yaml`.
+**Phase 3: AmneziaWG, wstunnel and Telegram.** `awg`, `wstunnel` (forwarding to `awg`), `telemt`. Adds `NET_ADMIN` and the tun device. No `wg` service. Also `moav-conduit` as a separate small package, and `notifications.yaml`.
 
 **Phase 4: publish.** Registry choice, signing key trust, store listing, docs page on moav.sh.
 
@@ -408,6 +416,8 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
 10. Should I draft the outreach to the DappNode team now, so questions below run in parallel with Phase 0?
 
 ### G.4 Questions for the DappNode team
+
+**Status:** questions 1, 3, 4, 5, 7, 8 and 10 are answered in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Question 9 is decided (replace, not PRs). What still goes to DappNode is in [DAPPNODE-OUTREACH.md](DAPPNODE-OUTREACH.md): registry and signing key, store policy, retiring their Snowflake package, and the private heads-up in question 6. The original list is kept below for the record.
 
 1. Registry: would they accept `moav.dnp.dappnode.eth`, or should we use `public.dappnode.eth`? Can our signing key be added to the trusted list so installs show no warning?
 2. Is a circumvention proxy that exits user traffic from the operator's IP acceptable in the DAppStore? Any policy or required disclaimer wording?
