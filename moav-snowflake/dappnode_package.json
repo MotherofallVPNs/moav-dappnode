@@ -1,0 +1,36 @@
+{
+  "name": "moav-snowflake.public.dappnode.eth",
+  "version": "0.1.0",
+  "shortDescription": "Tor Snowflake proxy with metrics and limits",
+  "description": "Donate bandwidth to people in censored countries by running a [Tor Snowflake](https://snowflake.torproject.org/) proxy, packaged by [MoaV](https://moav.sh).\n\nTraffic is relayed into the Tor network and never exits from your connection. The package adds a client limit, an upload cap that applies to Snowflake only, and a DMS dashboard with lifetime totals.\n\nIt replaces the `snowflake.public.dappnode.eth` package and cannot be installed next to it.",
+  "type": "service",
+  "author": "MoaV Contributors (https://github.com/MotherofallVPNs)",
+  "license": "MIT",
+  "categories": ["Communications"],
+  "keywords": ["tor", "snowflake", "censorship", "circumvention", "moav"],
+  "architectures": ["linux/amd64", "linux/arm64"],
+  "mainService": "snowflake-proxy",
+  "upstream": [
+    {
+      "repo": "MotherofallVPNs/MoaV",
+      "version": "v2.5.2",
+      "arg": "MOAV_VERSION"
+    }
+  ],
+  "requirements": {
+    "minimumDappnodeVersion": "0.3.28",
+    "notInstalledPackages": ["snowflake.public.dappnode.eth"]
+  },
+  "links": {
+    "homepage": "https://moav.sh",
+    "docs": "https://moav.sh/docs",
+    "snowflake": "https://snowflake.torproject.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MotherofallVPNs/moav-dappnode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MotherofallVPNs/moav-dappnode/issues"
+  }
+}
