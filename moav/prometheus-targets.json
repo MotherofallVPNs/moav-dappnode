@@ -1,0 +1,16 @@
+[
+  {
+    "labels": {
+      "job": "singbox-users",
+      "package": "moav.public.dappnode.eth"
+    },
+    "targets": ["exporters.moav.public.dappnode:9102"]
+  },
+  {
+    "labels": {
+      "job": "xray-users",
+      "package": "moav.public.dappnode.eth"
+    },
+    "targets": ["exporters.moav.public.dappnode:9103"]
+  }
+]

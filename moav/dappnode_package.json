@@ -1,0 +1,57 @@
+{
+  "name": "moav.public.dappnode.eth",
+  "version": "0.1.0",
+  "shortDescription": "Self-hosted censorship circumvention server",
+  "description": "Run a [MoaV](https://moav.sh) server on your DappNode for people you choose, so they can reach the open internet from a censored network. This first release needs no domain and no certificate. It carries Reality, Shadowsocks-2022 and Snell on sing-box, and XHTTP on Xray.\n\n**Your home connection is the exit.** The people you give access to browse from your IP address. Read the disclaimer before installing. If you only want to donate bandwidth without being an exit, install `moav-snowflake.public.dappnode.eth` instead.\n\nPeople who use the server cannot reach your home network, your DappNode or its other packages.\n\n**Scaffold: the control plane that creates keys, users and configs is not built yet. This version installs and relays nothing.**",
+  "type": "service",
+  "author": "MoaV Contributors (https://github.com/MotherofallVPNs)",
+  "license": "MIT",
+  "categories": ["Communications"],
+  "keywords": ["censorship", "circumvention", "proxy", "reality", "shadowsocks", "moav"],
+  "architectures": ["linux/amd64", "linux/arm64"],
+  "mainService": "admin",
+  "upstream": [
+    {
+      "repo": "MotherofallVPNs/MoaV",
+      "version": "v2.5.2",
+      "arg": "MOAV_VERSION"
+    },
+    {
+      "repo": "SagerNet/sing-box",
+      "version": "v1.14.6",
+      "arg": "SINGBOX_VERSION"
+    },
+    {
+      "repo": "XTLS/Xray-core",
+      "version": "v26.11.9",
+      "arg": "XRAY_VERSION"
+    }
+  ],
+  "requirements": {
+    "minimumDappnodeVersion": "0.3.28"
+  },
+  "backup": [
+    {
+      "name": "state",
+      "path": "/state",
+      "service": "admin"
+    },
+    {
+      "name": "configs",
+      "path": "/configs",
+      "service": "admin"
+    }
+  ],
+  "links": {
+    "ui": "http://moav.public.dappnode",
+    "homepage": "https://moav.sh",
+    "docs": "https://moav.sh/docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MotherofallVPNs/moav-dappnode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MotherofallVPNs/moav-dappnode/issues"
+  }
+}
