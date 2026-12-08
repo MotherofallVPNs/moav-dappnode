@@ -1,0 +1,62 @@
+# Control plane: what is stubbed and what it has to provide
+
+**State: not designed, not built. This file is a list of requirements and open decisions. It is not an API.**
+
+## Why it is deferred
+
+In MoaV the control plane is a one-shot `bootstrap` container, a set of user scripts and the admin app. They work through host bind mounts (`./configs`, `./state`, `./outputs`), the Docker socket (`docker compose exec` and `restart`) and compose profiles. DappNode allows none of the three (brief, B.2).
+
+[DECISIONS.md](../docs/DECISIONS.md), section 5, puts the replacement in this repo, and [ROADMAP.md](../docs/ROADMAP.md) makes it a requirement of Phase 2. It has not been designed. How much of MoaV's bootstrap and admin code can be layered over, and how a running service is told to reload, are decisions that shape everything else, so this scaffold does not guess them. It ships the services that do not depend on the answer and marks the rest.
+
+## What is stubbed
+
+Search for `STUB(control-plane)` and `TODO(control-plane)`.
+
+| Where | Today | Missing |
+|---|---|---|
+| `admin/` (whole service) | Serves a static placeholder page on port 80 | Everything in "Requirements" below |
+| `singbox/dappnode-entrypoint.sh` | Idles until `/configs/sing-box/config.json` exists, then starts MoaV's entrypoint once | Reload on a changed config, protocol toggles |
+| `xray/dappnode-entrypoint.sh` | Idles until `/configs/xray/config.json` exists, then starts MoaV's entrypoint once | Reload on a changed config, protocol toggles |
+| `setup-wizard.json` | Six values stored as environment on `admin` | Nothing reads them |
+
+With the stub in place no config is ever written, so `singbox` and `xray` idle and the package relays nothing.
+
+## What the scaffold already fixes
+
+This is what the three built services consume today. It follows MoaV's own layout, and it is provisional: change both sides together.
+
+- **Config location.** `configs` volume, `sing-box/config.json` and `xray/config.json`, the same tree as MoaV's `configs/`. `singbox` and `xray` mount it read-only.
+- **Identity.** `admin`, `singbox` and `xray` run as uid 2000, gid 2000. Whatever is written to `configs` must be readable by that uid. `state` is mounted by `admin` only.
+- **A config must appear complete.** The gate starts the service as soon as a non-empty file exists. Write to a temporary name and rename.
+- **Egress isolation is not the control plane's job.** The entrypoints add the block list to the runtime copy at every start and pin it on. A rendered config needs no egress rules and cannot remove them.
+- **What MoaV's unmodified entrypoints and exporters expect of a config:**
+  - sing-box: no `log.output` (the entrypoint adds it and scrubs destinations), the cache file under `/var/log/sing-box/`, users with a `name`, inbounds on 443, 8388 and 8389.
+  - Xray: `log.access` at `/var/lib/moav-metrics/xray-access.log`, the stats API inbound `api-in` on `127.0.0.1:10085`, user emails of the form `<name>@moav`, the inbound on 2096.
+
+## Requirements
+
+What the control plane has to do, and who depends on it. Each one names the MoaV code that does it today.
+
+1. **First-start bootstrap, idempotent.** Generate every secret in-container (Reality key pair and short id, Shadowsocks and Snell keys, Clash API secret, admin password) and keep them on `state`. Never as environment: `/env/<dnpName>` is readable by every package. Existing state wins, so that a restored backup comes back unchanged. *MoaV: `scripts/bootstrap.sh`, `scripts/lib/keys.sh`.*
+2. **Render the configs** for sing-box and Xray from state and settings into `configs`. *MoaV: `configs/*/config.json.template`, `scripts/lib/sing-box.sh`, `scripts/lib/xray.sh`.*
+3. **Users.** Add, revoke and list users, and produce each user's client bundle. Only the owner can do it. *MoaV: `scripts/user-add.sh`, `user-revoke.sh`, `generate-user.sh`, `singbox-user-add.sh`.*
+4. **Apply a change to running services without Docker access.** No `docker exec`, no `docker restart`. Needed by `singbox` and `xray`, which today only have the start-up gate.
+5. **Protocol toggles.** A protocol that is switched off does not listen. A container whose protocols are all off idles; it does not exit.
+6. **Status without Docker.** The admin page learns service health by probing, not by listing containers.
+7. **Admin page** on port 80 of the main service (`http://moav.public.dappnode`), authenticated, never host-mapped. The password reaches the owner without passing through the wizard.
+8. **Public endpoint for bundles.** From DappNode's global environment, not from an external lookup. The manifest declares no `globalEnvs` yet.
+9. **Metrics inputs.** MoaV's sing-box exporter takes user names from the log (already wired) and everything else from the Clash API, which needs the address and the secret.
+
+## Open decisions
+
+None of these is decided here. Options are listed where the constraints already narrow them; they are not recommendations.
+
+1. **Reuse or rewrite.** DECISIONS says to layer over MoaV's code. `admin/main.py` and the user scripts call Docker throughout, and how much survives with shims is not known. A spike is needed before anything else.
+2. **Reload mechanism (requirement 4).** MoaV's entrypoints copy the config once and `exec` the daemon as PID 1. So a reload needs either a supervisor inside the protocol containers, or the daemon exiting so that `restart: unless-stopped` starts it again. What triggers it (a file watch, a trigger file, a Unix socket on a shared volume) is open, and so is whether open connections may drop.
+3. **Toggle semantics (requirement 5).** Per protocol inside one config, per container, or both, and whether a toggle takes a package restart.
+4. **Clash API exposure (requirement 9).** The roadmap says control APIs bind to localhost. MoaV's sing-box exporter runs in another container and reaches the Clash API over the network with a secret. The two do not fit together. Either the exporter moves into the `singbox` container, or the Clash API listens on the network with an in-container secret (RESEARCH-ANSWERS, Q5, allows that). The exporter reads the secret from `CLASH_TOKEN` (ruled out: environment) or from `/state/keys/clash-api.env` or `/state/clash_api_secret`, and `state` is not mounted there. The image sets `CLASH_API` to the full alias, and until this is decided the Clash-derived series (traffic by protocol, version) stay empty.
+5. **How the owner gets the admin password.** `data-send` to DAPPMANAGER (700 characters per key, 20 keys) or another route.
+6. **Public endpoint.** The node's dyndns hostname, the raw IP, or both, and what happens to issued bundles when the home IP changes (DECISIONS, still open, Q4).
+7. **Permission model.** One uid for `admin`, `singbox` and `xray` is this scaffold's choice. MoaV keeps state root-owned with a separate admin uid.
+8. **Bundles.** Whether they get their own `outputs` volume, and whether it belongs in the backup.
+9. **Wizard inputs.** The six environment names are MoaV's bootstrap inputs (`ENABLE_REALITY`, `ENABLE_XHTTP`, `ENABLE_SS`, `ENABLE_SNELL`, `REALITY_TARGET`, `INITIAL_USERS`). Confirm them or replace them.

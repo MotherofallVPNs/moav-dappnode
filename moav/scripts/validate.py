@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Offline checks for the moav package.
+
+Mirrors the DappNode rules this package depends on (docs/RESEARCH-ANSWERS.md)
+plus the decisions in docs/DECISIONS.md and the Phase 2 rules in
+docs/ROADMAP.md, so a mistake is caught before a build. It does not replace
+DAPPMANAGER's own validation on a node.
+
+Needs PyYAML. Run from anywhere:  moav/scripts/validate.py
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+PKG = Path(__file__).resolve().parent.parent
+
+PACKAGE_NAME = "moav.public.dappnode.eth"
+MAIN_SERVICE = "admin"
+# docs/ROADMAP.md, Phase 2, and docs/brief.md, B.3. Host port == container port.
+PORTS = {
+    "admin": [],
+    "singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
+    "xray": ["2096:2096/tcp"],
+    "exporters": [],
+}
+# docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE.
+CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
+# Who each service runs as. Exporters run as nobody.
+RUN_AS = {"admin": "2000:2000", "singbox": "2000:2000", "xray": "2000:2000", "exporters": "65534:65534"}
+# docs/DECISIONS.md, section 6.
+DMS_DATASOURCE_UID = "PBFA97CFB590B2093"
+# Secrets are generated in-container and never passed as environment:
+# /env/<dnpName> is readable by every package (docs/brief.md, B.4).
+SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|PRIVATE|PSK|_KEY$", re.I)
+
+# DNP_DAPPMANAGER packages/types/src/compose.ts (dockerComposeSafeKeys).
+SAFE_SERVICE_KEYS = {
+    "cap_add", "cap_drop", "command", "depends_on", "devices", "entrypoint",
+    "environment", "expose", "extra_hosts", "healthcheck", "labels", "logging",
+    "network_mode", "networks", "ports", "privileged", "restart",
+    "stop_grace_period", "stop_signal", "user", "volumes", "working_dir",
+    "security_opt", "image", "build", "pid", "container_name", "dns", "ulimits",
+    "deploy", "shm_size",
+}
+# DNP_DAPPMANAGER packages/schemas/src/schemas/manifest.schema.json.
+MANIFEST_KEYS = {
+    "architectures", "author", "backup", "bugs", "categories", "chain",
+    "changelog", "contributors", "dependencies", "description", "disclaimer",
+    "dockerTimeout", "exposable", "globalEnvs", "keywords", "license", "links",
+    "mainService", "name", "optionalDependencies", "repository", "requirements",
+    "restartCommand", "restartLaunchCommand", "runOrder", "shortDescription",
+    "style", "type", "updateAlerts", "upnpDisable", "upstream", "version",
+    "warnings",
+}
+# DNP_DAPPMANAGER packages/types/src/releaseFiles.ts:
+# (regex, max bytes, required here, more than one allowed).
+# Only the package root is scanned, and a misnamed file is silently left out.
+RELEASE_FILES = {
+    "manifest": (r"dappnode_package.*\.(json|yaml|yml)$", 100e3, True, False),
+    "compose": (r"compose.*\.yml$", 10e3, True, False),
+    "avatar": (r"avatar.*\.png$", 100e3, True, False),
+    "setupWizard": (r"setup-wizard\..*(json|yaml|yml)$", 100e3, True, False),
+    "disclaimer": (r"(?i)disclaimer\.md$", 100e3, True, False),
+    "gettingStarted": (r"(?i)getting.*started\.md$", 100e3, True, False),
+    "prometheusTargets": (r".*prometheus-targets.(json|yaml|yml)$", 10e3, True, False),
+    "grafanaDashboards": (r".*grafana-dashboard.json$", 10e6, True, True),
+}
+
+errors = []
+
+
+def check(ok, message):
+    if not ok:
+        errors.append(message)
+
+
+def short_name(dnp_name):
+    for suffix in (".dnp.dappnode.eth", ".dappnode.eth", ".eth"):
+        if dnp_name.endswith(suffix):
+            return dnp_name[: -len(suffix)]
+    return dnp_name
+
+
+def release_files():
+    found = {}
+    names = sorted(p.name for p in PKG.iterdir() if p.is_file())
+    for file_id, (regex, max_size, required, multiple) in RELEASE_FILES.items():
+        matches = [n for n in names if re.search(regex, n)]
+        check(matches or not required, f"no {file_id} file in the package root")
+        check(multiple or len(matches) <= 1, f"more than one {file_id} file: {matches}")
+        for name in matches:
+            size = (PKG / name).stat().st_size
+            check(size <= max_size, f"{name} is {size} bytes, over the {int(max_size)} byte limit")
+        if matches:
+            found[file_id] = [PKG / n for n in matches] if multiple else PKG / matches[0]
+    return found
+
+
+def dockerfile(compose, service):
+    return (PKG / compose["services"][service]["build"]["context"] / "Dockerfile").read_text()
+
+
+def mounts(spec):
+    """{container path: (volume name, read-only)} for a service."""
+    result = {}
+    for volume in spec.get("volumes", []):
+        parts = str(volume).split(":")
+        if len(parts) >= 2:
+            result[parts[1]] = (parts[0], parts[2:] == ["ro"])
+    return result
+
+
+def check_manifest(manifest, compose):
+    unknown = set(manifest) - MANIFEST_KEYS
+    check(not unknown, f"manifest fields DAPPMANAGER does not know: {sorted(unknown)}")
+    for key in ("name", "version", "description", "type", "license"):
+        check(key in manifest, f"manifest is missing required field {key}")
+    check(manifest.get("name") == PACKAGE_NAME, "unexpected package name")
+    check(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version", "")), "version must be x.y.z")
+    check(manifest.get("type") == "service", "type must be service")
+    check(manifest.get("mainService") == MAIN_SERVICE, f"mainService must be {MAIN_SERVICE}")
+    check("disclaimer" not in manifest, "the disclaimer lives in disclaimer.md, which DAPPMANAGER folds into the manifest")
+
+    backup = manifest.get("backup", [])
+    check({b.get("name") for b in backup} == {"state", "configs"}, "backup must cover state and configs")
+    for entry in backup:
+        spec = compose["services"].get(entry.get("service"), {})
+        check(spec, f"backup {entry.get('name')}: unknown service {entry.get('service')}")
+        mount = mounts(spec).get(entry.get("path"))
+        check(mount, f"backup {entry.get('name')}: {entry.get('path')} is not a volume mount of {entry.get('service')}")
+        check(not mount or not mount[1], f"backup {entry.get('name')}: a restore cannot write to a read-only mount")
+
+
+def check_compose(compose, manifest, raw):
+    name, version = manifest["name"], manifest["version"]
+    major, minor = (int(x) for x in str(compose.get("version", "0.0")).split(".")[:2])
+    check((major, minor) >= (3, 4), "compose version must be 3.4 or higher")
+    check("${" not in raw, "compose must not use ${VAR} interpolation")
+    check(set(compose["services"]) == set(PORTS), f"services must be exactly {sorted(PORTS)}")
+    check(manifest.get("mainService") in compose["services"], "mainService is not a compose service")
+    declared_volumes = set(compose.get("volumes") or {})
+    used_volumes = set()
+
+    for service, spec in compose["services"].items():
+        where = f"services.{service}"
+        unsafe = set(spec) - SAFE_SERVICE_KEYS
+        check(not unsafe, f"{where}: keys DappNode rejects: {sorted(unsafe)}")
+        check(spec.get("image") == f"{service}.{name}:{version}", f"{where}: image must be {service}.{name}:{version}")
+        check(spec.get("restart") == "unless-stopped", f"{where}: restart must be unless-stopped")
+        check("container_name" not in spec, f"{where}: container_name is replaced at install")
+        check(not spec.get("privileged"), f"{where}: privileged is not allowed")
+        check(spec.get("network_mode") != "host", f"{where}: host networking is not allowed")
+        check("pid" not in spec, f"{where}: pid is not allowed")
+        check("networks" not in spec, f"{where}: leave networks to DAPPMANAGER")
+        check(isinstance(spec.get("build", {}).get("args", {}), dict), f"{where}: build.args must be a mapping")
+
+        # Phase 2 privilege rules.
+        check(spec.get("cap_drop") == ["ALL"], f"{where}: cap_drop must be [ALL]")
+        extra = set(spec.get("cap_add", [])) - CAPABILITY_CEILING
+        check(not extra, f"{where}: capabilities beyond the Phase 2 ceiling: {sorted(extra)}")
+        check("no-new-privileges:true" in spec.get("security_opt", []), f"{where}: no-new-privileges must be set")
+        check("devices" not in spec, f"{where}: no devices in Phase 2")
+        check("user" not in spec, f"{where}: the user is fixed in the image, not in the compose")
+        limits = spec.get("deploy", {}).get("resources", {}).get("limits", {})
+        check("memory" in limits and "cpus" in limits, f"{where}: deploy.resources.limits needs memory and cpus")
+
+        for volume in spec.get("volumes", []):
+            check(isinstance(volume, str), f"{where}: volume long syntax is not allowed")
+            source = str(volume).split(":")[0]
+            used_volumes.add(source)
+            check(source in declared_volumes, f"{where}: {volume} is not a declared named volume (bind mounts are rejected)")
+        for port in spec.get("ports", []):
+            match = re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", str(port))
+            check(match, f"{where}: port {port!r} must be host:container/proto with no range")
+            check(not match or match[1] == match[2], f"{where}: {port}: host port must equal container port")
+        check(spec.get("ports", []) == PORTS.get(service), f"{where}: ports must be exactly {PORTS.get(service)}")
+
+        env = spec.get("environment") or {}
+        check(isinstance(env, dict), f"{where}: environment must be a mapping")
+        for key, value in (env.items() if isinstance(env, dict) else []):
+            check(isinstance(value, str), f"{where}: environment value of {key} must be a string")
+            check(not SECRET_ENV.search(key), f"{where}: {key} looks like a secret; secrets are generated in-container")
+        check("EGRESS_ISOLATION" not in env, f"{where}: egress isolation is not a setting")
+
+    check(used_volumes == declared_volumes, f"declared but unused volumes: {sorted(declared_volumes - used_volumes)}")
+    # The admin UI must never be published: UPnP forwards every published port.
+    check(not compose["services"][MAIN_SERVICE].get("ports"), "the admin service must not publish host ports")
+    # Only the admin service holds keys and users.
+    for service, spec in compose["services"].items():
+        if service != MAIN_SERVICE:
+            check("state" not in {v[0] for v in mounts(spec).values()}, f"services.{service}: only admin mounts the state volume")
+    # The protocol containers read configs; they never write them.
+    for service in ("singbox", "xray"):
+        mount = mounts(compose["services"][service]).get("/configs")
+        check(mount == ("configs", True), f"services.{service}: /configs must be the configs volume, read-only")
+
+
+def resolve_from(image, defaults):
+    for arg, value in defaults.items():
+        image = image.replace("${" + arg + "}", value)
+    return image
+
+
+def check_dockerfiles(manifest, compose):
+    """SDK rules SPEC-M04 and SPEC-M05, plus pins, users and ports."""
+    for upstream in manifest.get("upstream", []):
+        arg, version = upstream["arg"], upstream["version"]
+        users = {
+            s: spec["build"]["args"][arg]
+            for s, spec in compose["services"].items()
+            if arg in spec.get("build", {}).get("args", {})
+        }
+        check(users, f"no service declares the upstream build arg {arg}")
+        for service, value in users.items():
+            check(value == version, f"services.{service}.build.args.{arg} is {value!r}, manifest says {version!r}")
+
+    upstream_args = {u["arg"] for u in manifest.get("upstream", [])}
+    for service, spec in compose["services"].items():
+        text = dockerfile(compose, service)
+        defaults = dict(re.findall(r"^ARG (\w+)=(\S+)$", text, re.M))
+        build_args = spec["build"].get("args", {})
+        for arg, value in build_args.items():
+            check(defaults.get(arg) == value, f"{service}: Dockerfile default for {arg} differs from the compose build arg")
+        for arg in set(defaults) & upstream_args:
+            check(arg in build_args, f"{service}: Dockerfile uses {arg}, but the compose does not pass it")
+
+        stages = set(re.findall(r"^FROM \S+ AS (\S+)", text, re.M))
+        for image in re.findall(r"^FROM (\S+)", text, re.M):
+            for arch in ("amd64", "arm64"):
+                resolved = resolve_from(image, {**defaults, "TARGETARCH": arch})
+                if resolved == "scratch" or resolved in stages:
+                    continue
+                check(re.search(r"@sha256:[a-f0-9]{64}$", resolved), f"{service}: base image {resolved} is not pinned by digest")
+        for add in re.findall(r"^ADD ((?:.*\\\n)*.*)$", text, re.M):
+            if "https://" in add:
+                check(re.search(r"--checksum=sha256:[a-f0-9]{64}", add), f"{service}: a remote ADD has no --checksum")
+        check(not re.search(r"\b(curl|wget)\b", re.sub(r"^#.*$", "", text, flags=re.M)), f"{service}: download with ADD --checksum, not curl or wget")
+        check(not re.search(r"^\s*(RUN .*)?pip3? install", text, re.M), f"{service}: no unpinned pip installs")
+
+        users = re.findall(r"^USER (\S+)$", text, re.M)
+        check(users and users[-1] == RUN_AS[service], f"{service}: the image must end as USER {RUN_AS[service]}")
+
+        exposed = set(re.findall(r"(\d+)/(tcp|udp)", " ".join(re.findall(r"^EXPOSE (.+)$", text, re.M))))
+        published = {(m[2], m[3]) for m in (re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", p) for p in spec.get("ports", [])) if m}
+        if published:
+            check(exposed == published, f"{service}: EXPOSE in the Dockerfile differs from the compose ports")
+
+    short = short_name(manifest["name"])
+    clash = re.search(r"CLASH_API=(\S+)", dockerfile(compose, "exporters"))
+    check(
+        clash and clash[1] == f"http://singbox.{short}.dappnode:9090",
+        f"exporters: CLASH_API must be http://singbox.{short}.dappnode:9090 (full alias, never a bare service name)",
+    )
+    for service in ("singbox", "xray"):
+        entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
+        check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
+
+
+def check_wizard(wizard, compose):
+    check(wizard.get("version") == "2", 'setup wizard version must be the string "2"')
+    ids = [f.get("id") for f in wizard.get("fields", [])]
+    check(len(ids) == len(set(ids)), "setup wizard field ids must be unique")
+    for field in wizard.get("fields", []):
+        for key in ("id", "title", "description"):
+            check(key in field, f"wizard field {field.get('id')} is missing {key}")
+        target = field.get("target", {})
+        check(target.get("type") == "environment", f"wizard field {field['id']}: only environment targets (no portMapping)")
+        check(not field.get("secret"), f"wizard field {field['id']}: no secrets in the wizard; they would be readable as environment")
+        env = compose["services"].get(target.get("service"), {}).get("environment", {})
+        check(target.get("name") in env, f"wizard field {field['id']} targets an env var the compose does not define")
+        default = env.get(target.get("name"))
+        if default is not None and "pattern" in field:
+            check(re.fullmatch(field["pattern"], default), f"wizard field {field['id']}: the compose default does not match its pattern")
+        if default is not None and "enum" in field:
+            check(default in field["enum"], f"wizard field {field['id']}: the compose default is not one of its enum values")
+
+
+def check_targets(targets, compose, manifest):
+    short = short_name(manifest["name"])
+    for entry in targets:
+        check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
+        for target in entry.get("targets", []):
+            match = re.fullmatch(rf"([\w-]+)\.{re.escape(short)}\.dappnode:(\d+)", target)
+            check(match, f"target {target} must be <service>.{short}.dappnode:<port>")
+            if not match:
+                continue
+            check(match[1] in compose["services"], f"target {target} names an unknown service")
+            if match[1] in compose["services"]:
+                exposed = re.findall(r"\b(\d+)\b", " ".join(re.findall(r"^EXPOSE (.+)$", dockerfile(compose, match[1]), re.M)))
+                check(match[2] in exposed, f"target {target}: the port is not exposed by the {match[1]} image")
+
+
+def check_dashboard(path, manifest):
+    dashboard = json.loads(path.read_text())
+    short = short_name(manifest["name"])
+    uid = dashboard.get("uid", "")
+    check(uid.startswith(short), f"{path.name}: dashboard uid must start with {short}")
+    check(len(re.sub(r"[\W_]+", "-", uid)) <= 40, f"{path.name}: dashboard uid is longer than 40 characters once sanitised")
+    check("__inputs" not in dashboard, f"{path.name}: the DMS manager does not substitute __inputs")
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "datasource" in node:
+                check(
+                    node["datasource"] == {"type": "prometheus", "uid": DMS_DATASOURCE_UID},
+                    f"{path.name}: datasource {node['datasource']!r} is not the DMS Prometheus datasource",
+                )
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(dashboard)
+    return uid
+
+
+def check_docs(files):
+    """docs/DECISIONS.md, sections 3 and 4, and docs/ROADMAP.md, Phase 2."""
+    started = files["gettingStarted"].read_text()
+    head = "\n".join(started.splitlines()[:25]).lower()
+    check("home ip" in head and "exit" in head, "getting-started.md must state the residential exit near the top")
+    lowered = started.lower()
+    check("egress isolation" in lowered, "getting-started.md must describe egress isolation")
+    check("snowflake" in lowered and "conduit" in lowered, "getting-started.md must say how Snowflake and Conduit differ")
+    check("domain" in lowered, "getting-started.md must cover the domainless caveats")
+
+    disclaimer = files["disclaimer"].read_text().lower()
+    for word in ("exit", "isp", "law", "abuse"):
+        check(word in disclaimer, f"disclaimer.md must cover: {word}")
+
+    control_plane = PKG / "CONTROL_PLANE.md"
+    check(control_plane.is_file(), "CONTROL_PLANE.md is missing")
+    for path in (PKG / "admin" / "entrypoint.sh", PKG / "singbox" / "dappnode-entrypoint.sh", PKG / "xray" / "dappnode-entrypoint.sh"):
+        text = path.read_text()
+        check("STUB(control-plane)" in text and "TODO(control-plane)" in text, f"{path.relative_to(PKG)}: the control-plane stub must stay marked")
+
+
+def main():
+    files = release_files()
+    if errors:
+        return
+    manifest = json.loads(files["manifest"].read_text())
+    compose_raw = files["compose"].read_text()
+    compose = yaml.safe_load(compose_raw)
+    wizard = yaml.safe_load(files["setupWizard"].read_text())
+    targets = yaml.safe_load(files["prometheusTargets"].read_text())
+
+    check_compose(compose, manifest, compose_raw)
+    if errors:
+        return
+    check_manifest(manifest, compose)
+    check_dockerfiles(manifest, compose)
+    check_wizard(wizard, compose)
+    check_targets(targets, compose, manifest)
+    uids = [check_dashboard(path, manifest) for path in files["grafanaDashboards"]]
+    check(len(uids) == len(set(uids)), "dashboard uids must be unique")
+    check_docs(files)
+    check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
+
+
+if __name__ == "__main__":
+    main()
+    if errors:
+        print(f"moav: {len(errors)} problem(s)")
+        for error in errors:
+            print(f"  - {error}")
+        sys.exit(1)
+    print("moav: all checks passed")
