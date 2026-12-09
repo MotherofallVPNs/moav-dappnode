@@ -1,23 +1,24 @@
 # moav
 
-DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, AmneziaWG, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the AmneziaWG service of Phase 3.
+DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the services of Phase 3.
 
-**State: scaffold, installed on the test node. The package installs through DAPPMANAGER and runs, and DMS scrapes it. As shipped it still relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Reality, Shadowsocks-2022, XHTTP and AmneziaWG were checked end to end with server configs written to the `configs` volume by hand ([Checked so far](#checked-so-far)).**
+**State: scaffold, installed on the test node. The package installs through DAPPMANAGER and runs, and DMS scrapes it. As shipped it still relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Reality, Shadowsocks-2022, XHTTP, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel were checked end to end with server configs written to the `configs` volume by hand ([Checked so far](#checked-so-far)).**
 
 ## Layout
 
 ```
 moav/
 ├── dappnode_package.json              manifest
-├── docker-compose.yml                 five services, six published ports
-├── setup-wizard.json                  protocol toggles, Reality target, users to create
+├── docker-compose.yml                 seven services, eight published ports
+├── setup-wizard.json                  protocol toggles, Reality target, Telegram front domain, users to create
 ├── getting-started.md                 shown to the operator after install
 ├── disclaimer.md                      must-accept text: the residential exit
 ├── avatar.png                         MoaV logo, 300 x 300
-├── prometheus-targets.json            three scrape targets for DMS
+├── prometheus-targets.json            four scrape targets for DMS
 ├── singbox-grafana-dashboard.json     generated, do not edit by hand
 ├── xray-grafana-dashboard.json        generated, do not edit by hand
 ├── amneziawg-grafana-dashboard.json   generated, do not edit by hand
+├── telemt-grafana-dashboard.json      generated, do not edit by hand
 ├── CONTROL_PLANE.md                   what is stubbed, requirements, open decisions
 ├── admin/                             STUB: placeholder for the control plane
 │   ├── Dockerfile
@@ -30,6 +31,14 @@ moav/
 ├── xray/
 │   ├── Dockerfile
 │   └── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the stats API
+├── telemt/
+│   ├── Dockerfile
+│   ├── dappnode-entrypoint.sh         waits for a config, pins the port, the localhost-only API and the privacy switches, starts the exporter
+│   └── su-exec-shim.sh                stands in for the privilege drop MoaV does as root
+├── wstunnel/
+│   ├── Dockerfile
+│   ├── dappnode-entrypoint.sh         waits for the path secret, pins the one destination, plain ws:// and the log level
+│   └── setpriv-shim.sh                stands in for the privilege drop MoaV does as root
 ├── awg/
 │   ├── Dockerfile
 │   └── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the listen port, publishes the peer state
@@ -52,12 +61,14 @@ The release files sit in the package root because DappNode only looks there. The
 | `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | **Stub.** A static placeholder page on `:80` | none |
 | `moav-singbox` | `moav-singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
 | `moav-xray` | `moav-xray.moav.public.dappnode` | Xray under MoaV's entrypoint: VLESS + XHTTP + Reality | 2096/tcp |
+| `moav-telemt` | `moav-telemt.moav.public.dappnode` | Telegram MTProxy (telemt, Fake-TLS) under MoaV's entrypoint. MoaV's telemt exporter beside it on `:9104` | 993/tcp |
+| `moav-wstunnel` | `moav-wstunnel.moav.public.dappnode` | wstunnel's server under MoaV's entrypoint: AmneziaWG in a WebSocket, forwarding to `moav-awg` and nothing else | 8080/tcp |
 | `moav-awg` | `moav-awg.moav.public.dappnode` | AmneziaWG (userspace `amneziawg-go`) under MoaV's entrypoint | 51821/udp |
 | `moav-exporters` | `moav-exporters.moav.public.dappnode` | MoaV's Xray exporter on `:9103` and its AmneziaWG exporter on `:9587`, and the one writer of the GeoIP database | none |
 
-Volumes: `state` (keys and users, `moav-admin` only), `configs` (rendered configs; `moav-admin` writes, `moav-singbox`, `moav-xray` and `moav-awg` read), `logs` (sing-box's scrubbed log and cache, `moav-singbox` only), `metrics` (Xray's stats snapshots and access log; `moav-xray` writes, `moav-exporters` reads), `awgmetrics` (AmneziaWG's peer state and peer names; `moav-awg` writes, `moav-exporters` reads), `geoip` (DB-IP's country database; `moav-exporters` writes, `moav-singbox` and `moav-exporters` read). The manifest's `backup` covers `state` and `configs`.
+Volumes: `state` (keys and users, `moav-admin` only), `configs` (rendered configs and the wstunnel path secret; `moav-admin` writes, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-awg` read), `logs` (sing-box's scrubbed log and cache, `moav-singbox` only), `metrics` (Xray's stats snapshots and access log; `moav-xray` writes, `moav-exporters` reads), `awgmetrics` (AmneziaWG's peer state and peer names; `moav-awg` writes, `moav-exporters` reads), `geoip` (DB-IP's country database; `moav-exporters` writes, `moav-singbox` and `moav-exporters` read). The manifest's `backup` covers `state` and `configs`.
 
-With no config on the `configs` volume, `moav-singbox`, `moav-xray` and `moav-awg` idle. That is the state the stub leaves them in. The exporters answer while the protocol containers idle, so the scrape targets are up whenever their containers are.
+With no config on the `configs` volume, `moav-singbox`, `moav-xray`, `moav-telemt` and `moav-awg` idle, and `moav-wstunnel` idles with no path secret. That is the state the stub leaves them in. The exporters answer while the protocol containers idle, so the scrape targets are up whenever their containers are.
 
 **AmneziaWG only.** The package ships no WireGuard service, exporter, dashboard or toggle (DECISIONS, section 8), and stays off 51820/udp, which belongs to DappNode's own WireGuard package.
 
@@ -75,13 +86,15 @@ Each exporter sits where its data is.
 - **What is published is filtered.** MoaV's entrypoint writes the whole of `awg show` for its exporter. That carries the obfuscation parameters, every client's address and, when header protection is on, the header protection key in clear. Here MoaV's own publishing is pointed at nothing, and `awg/dappnode-entrypoint.sh` writes a copy every 5 seconds with the lines the exporter uses and no others: the interface name and public key, the listen port, and per peer the public key, the allowed addresses, the last handshake and the transfer counters. `awg show ... dump` and `showconf`, which print the private key, are not used. Without the client address the exporter reports every country as `XX`, which it does anyway with no GeoIP database.
 - **Peer names without the config.** MoaV's exporter takes the names from the `# <name>` line above each peer's `PublicKey` in `awg0.conf`. That file holds the server's private key and does not leave `moav-awg`. The entrypoint publishes a second file with those two lines per peer and nothing else, under the path the exporter reads, which in `moav-exporters` is the `awgmetrics` volume. The exporter reads names once, at start, so `exporters/entrypoint.sh` starts it again when that file changes.
 - **When the interface is down, the series end.** MoaV's exporter keeps its last reading when the state file is missing or empty. So the file then holds one line the exporter's parser skips, and `amneziawg_peers_total` goes to 0 within 20 seconds, on a stop as well.
+- **Telegram MTProxy: inside `moav-telemt`.** telemt's API (`/v1/*`) is a control API: it lists users and, unless it is read-only, can change the config. So it listens on `127.0.0.1:9091` of the container with `read_only = true`, and MoaV's telemt exporter runs in the same container and serves `:9104`. The entrypoint fixes both in the private copy of the config, whatever is rendered; so are telemt's raw metrics, which go to `127.0.0.1:9090` (MoaV's template opens them to `0.0.0.0/0`). The exporter is MoaV's own and reports one total for all users with no user name. In MoaV's default direct mode (`use_middle_proxy = false`) the middle-proxy panels read 0.
+- **AmneziaWG over wstunnel has no exporter of its own.** The tunnel carries AmneziaWG, and AmneziaWG's counters on `moav-awg` (traffic and last handshake per peer) cover a user whether or not they come through wstunnel. wstunnel's server keeps no metrics worth scraping, and logs only warnings.
 - **GeoIP: one writer, the `moav-exporters` container.** The three exporters label connections by the client's country, which MoaV's `geoip.py` looks up in a DB-IP Lite country database at `/geoip/dbip-country-lite.mmdb`; with no file it answers `XX`. MoaV downloads that file with a separate `geoip-updater` container, monthly, and stamps the month. Here `moav-exporters` does it (`geoip-update.py`, from `entrypoint.sh`), on the `geoip` volume, which `moav-singbox` mounts read-only. At every start it checks the stamp and downloads only when the month changed or there is no file, so a reinstall in the same month costs nothing. With no file at all it downloads before the exporters start, for at most 45 seconds; otherwise they start at once and the check runs from the loop that already watches the exporters, once an hour, so a month's rollover is picked up within the hour. The download goes to a temporary file, has to open as a country database, and is renamed over the old one, so a failed, partial or wrong download leaves the old file alone. It fails soft: without a file every country is `XX`. If DB-IP has not published the new month yet, the old file keeps serving, and with no file the month before is fetched. MoaV's exporters open the file once, so a new file means starting them again: `moav-exporters` restarts its two, and `moav-singbox`'s loop restarts the sing-box exporter when the file's inode changes. `geoip` holds nothing about users. AmneziaWG's countries stay `XX` whatever the database says, because its published state has no client address.
 
 The traffic series are labelled by inbound. sing-box: `protocol="<type>/<tag>"`, `vless/vless-reality-in` for Reality and `shadowsocks/shadowsocks-in` for Shadowsocks-2022. Xray: `inbound="<tag>"`, `vless-xhttp-reality` for XHTTP, on `xray_inbound_upload_bytes` and `xray_inbound_download_bytes`. AmneziaWG has no inbounds: its series are per peer, `name="<user>"`, on `amneziawg_peer_transfer_rx_bytes` (from the user) and `amneziawg_peer_transfer_tx_bytes` (to the user). Both count from the moment the interface was created, so they start again at 0 when `moav-awg` restarts, and they move in steps: MoaV's exporter reads them from `awg show`, which prints three significant digits (`112.73 MiB`).
 
 ## Capabilities
 
-**None, except `NET_ADMIN` on `moav-awg`.** Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-admin`, `moav-singbox`, `moav-xray` and `moav-exporters` have no `cap_add` and no devices, and run as a non-root user from their first process: uid 2000 for `moav-admin`, `moav-singbox` (sing-box and its exporter) and `moav-xray`, `nobody` (65534) for `moav-exporters`.
+**None, except `NET_ADMIN` on `moav-awg` and `NET_BIND_SERVICE` on `moav-telemt`.** Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-admin`, `moav-singbox`, `moav-xray`, `moav-wstunnel` and `moav-exporters` have no `cap_add` and no devices, and run as a non-root user from their first process: uid 2000 for `moav-admin`, `moav-singbox` (sing-box and its exporter), `moav-xray`, `moav-telemt` (telemt and its exporter) and `moav-wstunnel`, `nobody` (65534) for `moav-exporters`.
 
 `moav-awg` is the exception the roadmap planned for Phase 3: `cap_add: NET_ADMIN` and the device `/dev/net/tun`, for the tun interface, its address and the forwarding and egress rules. DAPPMANAGER lists the capability to the owner at install.
 
@@ -89,12 +102,16 @@ The traffic series are labelled by inbound. sing-box: `protocol="<type>/<tag>"`,
 - **`NET_ADMIN` alone.** MoaV's compose also adds `NET_RAW` and `SYS_MODULE`, mounts `/lib/modules` and sets two `sysctls`. None is used here: `iptables` in Alpine 3.24 is the `nf_tables` build and needs no raw socket, `amneziawg-go` is the userspace implementation and loads no module, DappNode rejects `sysctls`, `ip_forward` is taken from the host (the entrypoint checks it and warns), and `src_valid_mark` is a client-side need. Checked on the test node: every rule MoaV's entrypoint installs goes in, and traffic is forwarded.
 - **Nothing else runs in that container.** No exporter, no listener but 51821/udp.
 
-The roadmap allows `NET_BIND_SERVICE` in Phase 2. It is not used, for two reasons that were checked on Docker 29:
+The roadmap allows `NET_BIND_SERVICE` in Phase 2. It is not needed, for two reasons that were checked on Docker 29:
 
 - Docker sets `net.ipv4.ip_unprivileged_port_start=0` inside a container's network namespace, so uid 2000 binds 4443 and 80 (and 443, were it published) with no capability.
 - For a non-root user Docker puts an added capability in the bounding set only. With `no-new-privileges` the process can never raise it, so `cap_add: NET_BIND_SERVICE` would have no effect.
 
 If a DappNode host turns out not to set that sysctl, the fallback is `cap_add: NET_BIND_SERVICE` plus a file capability on the two binaries, at the cost of `no-new-privileges` on those services.
+
+`moav-telemt` is the one service that asks for it anyway: `cap_add: NET_BIND_SERVICE`, as the task for this service said and as the roadmap allows. For uid 2000 it has no effect, for the reason above, and 993 is open to the process without it, so the line is the allowance and not a need. The validator holds it to that capability alone. MoaV's own telemt compose adds `CHOWN`, `SETUID` and `SETGID` as well, for the privilege drop; the `su-exec` shim makes them unnecessary here. `moav-wstunnel` listens on 8080 and has no capability at all (effective, permitted and bounding sets are empty).
+
+**Telemt and wstunnel have no `EGRESS_ISOLATION` switch, and the rules are not installed there.** MoaV's telemt and wstunnel entrypoints have none. A telemt client cannot name a destination: an MTProto connection carries a Telegram data-centre number, and telemt dials Telegram's own addresses for it (and the owner's front site for connections that are not MTProxy). wstunnel is the opposite case, a forwarder, and its isolation is `--restrict-to`: the entrypoint pins the one destination a client may ask for to `moav-awg.moav.public.dappnode:51821`, and AmneziaWG's own forwarding rules then filter what the tunnelled client reaches.
 
 MoaV itself runs sing-box differently: the container starts as root with `NET_ADMIN`, `SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, and drops to `moav` at the end of the entrypoint. Here the container starts as `moav`, and `setpriv-shim.sh` replaces that last step.
 
@@ -104,11 +121,13 @@ Nothing from MoaV is copied into this repo. The Dockerfiles fetch these files fr
 
 - `scripts/sing-box-entrypoint.sh`: config check, egress isolation, log scrubbing
 - `scripts/xray-entrypoint.sh`: egress isolation, stats snapshots, access-log cap
+- `scripts/telemt-entrypoint.sh`: the start of telemt on its config, as `moav`
+- `scripts/wstunnel-entrypoint.sh`: the server command line, the `--restrict-to` and the path-prefix restriction
 - `scripts/amneziawg-entrypoint.sh`: the interface and its peers, egress isolation, forwarding and NAT, the monitor loop
 - `scripts/lib/egress-isolation.sh`: the block list, the config rewrites and the firewall rules (Phase 0)
-- `exporters/singbox/main.py`, `exporters/xray/main.py`, `exporters/amneziawg/main.py`, `exporters/lib/geoip.py`
+- `exporters/singbox/main.py`, `exporters/xray/main.py`, `exporters/amneziawg/main.py`, `exporters/telemt/main.py`, `exporters/lib/geoip.py`
 
-The dashboards are derived from MoaV's `singbox.json`, `xray.json` and `amneziawg.json` by `scripts/gen-dms-dashboards.py`. Only the datasource uid and the dashboard uid change.
+The dashboards are derived from MoaV's `singbox.json`, `xray.json`, `amneziawg.json` and `telemt.json` by `scripts/gen-dms-dashboards.py`. Only the datasource uid and the dashboard uid change.
 
 Added for DappNode:
 
@@ -118,6 +137,8 @@ Added for DappNode:
 - **`/tmp` emptied at every start** of `moav-singbox`. MoaV runs the container read-only with a tmpfs on `/tmp`; DappNode accepts neither compose key, and a restarted container keeps its filesystem. MoaV's entrypoint skips log scrubbing when its FIFO in `/tmp` already exists, so without this a restart wrote user names next to destinations to the `logs` volume. The Dockerfile fails the build if the FIFO moves.
 - **The Xray stats API pinned to localhost, read-only.** MoaV's template already renders it that way; here it does not depend on what is rendered ([Metrics](#metrics)). MoaV's entrypoint reads a fixed path, `/etc/xray/config.json`, and `configs` is read-only, so `/etc/xray` is the container's own directory and holds the pinned copy, mode 600, rewritten at every start. The Dockerfile fails the build if MoaV's entrypoint stops reading that path or stops querying `127.0.0.1:10085`.
 - **The sing-box exporter inside `moav-singbox`, the Clash API on localhost.** MoaV runs the exporter in its own container and opens the Clash API to its Docker network with a stored secret. DappNode has one flat network shared by every package, so here the API stays on `127.0.0.1` and the exporter moves in beside it ([Metrics](#metrics)). The Xray exporter keeps its own container, as `nobody`.
+- **telemt: the config copied and pinned.** MoaV's entrypoint reads `/etc/telemt/config.toml`, and `configs` is read-only, so that path is the container's own directory (mode 700) and holds a copy, written at every start with `umask 077`: the config holds every user's secret. In it the entrypoint fixes `[server] port` (993), the raw metrics and `[server.api]` (localhost, read-only, whitelisted to `127.0.0.1/32`), and two privacy switches: `[general.links] show = []`, because telemt prints every user's `tg://proxy` link, secret included, to its log at start, and `[general] beobachten = false`, because telemt keeps per-address observation buckets with TLS fingerprints and a snapshot file. The Dockerfile fails the build if MoaV's entrypoint stops reading that path or ends in anything but the one `su-exec` call that the shim replaces.
+- **wstunnel: the destination, the scheme and the secret pinned.** MoaV's entrypoint takes the destination (`--restrict-to`), the listen address and the domain from the environment, and the path secret from `/state/keys`. `moav-wstunnel/dappnode-entrypoint.sh` sets the first three itself after any environment: AmneziaWG's alias and port, `ws://0.0.0.0:8080`, no domain (so no certificate is looked for). The path secret comes from `configs/wstunnel/path.secret`, is checked for shape (16 to 128 characters of `A-Z a-z 0-9 _ -`, because without a secret MoaV's entrypoint starts with an open path, so a bad one stops the container instead), and is copied with `umask 077` to the fixed path MoaV reads, in a directory that is the container's own. `RUST_LOG=warn`: wstunnel's default level logs every accepted tunnel with the client's address and port; at `warn` it logs rejections only. The secret is on wstunnel's command line, as MoaV's entrypoint puts it: visible to processes of that container and to root on the host, not to other packages.
 - **AmneziaWG built from source archives.** AmneziaWG publishes no `amneziawg-go` binaries, and its `amneziawg-tools` binaries are amd64 only, so `awg/Dockerfile` compiles both, as MoaV's image does. MoaV clones each repository at a tag; here each release's source archive is fetched and checked against a SHA-256, and the Go modules against the `go.sum` in the archive. It is the only image in the package that compiles anything.
 - **The AmneziaWG listen port pinned.** `awg/dappnode-entrypoint.sh` gives MoaV's entrypoint a copy of the config with `ListenPort = 51821`, whatever the rendered config says: without the line the daemon picks a port at random, and with another one nothing is published where it listens. MoaV's entrypoint reads a fixed path, `/etc/amneziawg/awg0.conf`, so `/etc/amneziawg` is the container's own directory and holds the copy, mode 600, rewritten at every start. `PostUp` and `PostDown` lines in a rendered config are never run: MoaV's entrypoint installs its own rules and ignores them.
 - **`/tmp` emptied at every start of `moav-awg`**, for the same reason as in `moav-singbox`: no tmpfs. MoaV's entrypoint leaves a second copy of the config, private key included, in a new temporary file at every start, and removes it only on a clean stop.
@@ -133,26 +154,28 @@ Added for DappNode:
 | MoaV files | v2.5.2 | release tag + SHA-256 per file | manifest `upstream`, compose build args, Dockerfiles |
 | sing-box | v1.14.6 | release tag + SHA-256 per architecture | manifest `upstream`, compose build arg, `singbox/Dockerfile` |
 | Xray-core | v26.11.9 | release tag + SHA-256 per architecture | manifest `upstream`, compose build arg, `xray/Dockerfile` |
+| telemt | 3.5.17 | release tag + SHA-256 per architecture (musl static binaries) | manifest `upstream`, compose build arg, `telemt/Dockerfile` |
+| wstunnel | v11.1.0 | release tag + SHA-256 per architecture (static binaries) | manifest `upstream`, compose build arg, `wstunnel/Dockerfile` |
 | amneziawg-go | v3.1.20261116 | release tag + SHA-256 of the source archive; Go modules by its `go.sum` | manifest `upstream`, compose build arg, `awg/Dockerfile` |
 | amneziawg-tools | v3.1.20260812 | release tag + SHA-256 of the source archive | manifest `upstream`, compose build arg, `awg/Dockerfile` |
 | `debian:bookworm-slim` | | digest `sha256:e67eeead…ce0e` | `singbox/Dockerfile` |
-| `alpine:3.24` | | digest `sha256:f59abe65…c71bf` | `xray/Dockerfile`, `awg/Dockerfile` |
+| `alpine:3.24` | | digest `sha256:f59abe65…c71bf` | `xray/Dockerfile`, `telemt/Dockerfile`, `wstunnel/Dockerfile`, `awg/Dockerfile` |
 | `golang:1.27-alpine` | | digest `sha256:cf2fc05a…ed4d` | `awg/Dockerfile`, build stage only |
 | `python:3.11-alpine` | | digest `sha256:a10f809a…665c` | `admin/Dockerfile`, `exporters/Dockerfile` |
 | MoaV dashboards | v2.5.2 | SHA-256 per file | `scripts/gen-dms-dashboards.py` |
 | `maxminddb` | 3.3.0 | SHA-256 of the musllinux cp311 wheel per architecture, `pip --require-hashes` | `exporters/requirements.txt` |
 | DB-IP country database | monthly | **not pinned**: a public file that changes every month; opened as a country database before it is used | `exporters/geoip-update.py` |
 
-The release checksums were computed from the downloaded assets and match the digests GitHub reports for them, and Xray's published `.dgst` files. The source archive checksums were computed from the downloaded archives; GitHub generates those on request and publishes no digest for them. The versions are the ones MoaV v2.5.2 itself pins. `amneziawg-go --version` prints `0.0.20250522` for this tag: upstream does not update the constant. The base images for sing-box, Xray, AmneziaWG and the exporters are the ones MoaV's own images use, and the `alpine` and `python` digests are the same as in `moav-snowflake`.
+The release checksums were computed from the downloaded assets and match the digests GitHub reports for them (telemt's and wstunnel's included), and Xray's published `.dgst` files. telemt 3.5.17 is MoaV v2.5.2's own default and the latest release; wstunnel v11.1.0 is MoaV's default and the latest. The source archive checksums were computed from the downloaded archives; GitHub generates those on request and publishes no digest for them. The versions are the ones MoaV v2.5.2 itself pins. `amneziawg-go --version` prints `0.0.20250522` for this tag: upstream does not update the constant. The base images for sing-box, Xray, AmneziaWG and the exporters are the ones MoaV's own images use, and the `alpine` and `python` digests are the same as in `moav-snowflake`.
 
 Packages installed with `apt-get` and `apk` are not version-pinned, as in `moav-snowflake`: that includes `python3-maxminddb` in the `singbox` image.
 
 ### Bumping
 
 1. MoaV: change the MoaV entry in the manifest's `upstream`, and `MOAV_VERSION` in the compose and in the four Dockerfiles that use it. Update every `--checksum` for a MoaV file (the sing-box exporter and `geoip.py` are fetched in `singbox/Dockerfile`, `geoip.py` again in `exporters/Dockerfile`, next to the Xray and AmneziaWG exporters). `maxminddb` in `exporters/requirements.txt` is bumped separately: `curl -s https://pypi.org/pypi/maxminddb/json` lists the SHA-256 of each wheel and the three SHA-256 values in `scripts/gen-dms-dashboards.py`, then run that script.
-2. sing-box or Xray: change the version in the manifest, the compose and the Dockerfile, and both architecture checksums. `gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | "\(.name) \(.digest)"'` lists them.
+2. sing-box, Xray, telemt or wstunnel: change the version in the manifest, the compose and the Dockerfile, and both architecture checksums. `gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | "\(.name) \(.digest)"'` lists them.
 3. amneziawg-go or amneziawg-tools: change the version in the manifest, the compose and `awg/Dockerfile`, and the checksum of the source archive (`curl -fsSL https://github.com/amnezia-vpn/<repo>/archive/refs/tags/<tag>.tar.gz | sha256sum`). One archive serves both architectures.
-4. A MoaV bump can break the assumptions the Dockerfiles check at build time: that the sing-box entrypoint ends in one `setpriv` call and keeps its log FIFO in `/tmp`; that the Xray entrypoint reads `/etc/xray/config.json` and queries the stats API on `127.0.0.1:10085`; that the AmneziaWG entrypoint reads `/etc/amneziawg/awg0.conf`, names the interface `awg0`, stops when the egress rules fail, publishes its state only into an existing directory and sleeps in the foreground; and that the AmneziaWG exporter takes the state file from `AWG_STATE_FILE` and the names from `/etc/amneziawg/awg0.conf`.
+4. A MoaV bump can break the assumptions the Dockerfiles check at build time: that the sing-box entrypoint ends in one `setpriv` call and keeps its log FIFO in `/tmp`; that the Xray entrypoint reads `/etc/xray/config.json` and queries the stats API on `127.0.0.1:10085`; that the AmneziaWG entrypoint reads `/etc/amneziawg/awg0.conf`, names the interface `awg0`, stops when the egress rules fail, publishes its state only into an existing directory and sleeps in the foreground; and that the AmneziaWG exporter takes the state file from `AWG_STATE_FILE` and the names from `/etc/amneziawg/awg0.conf`; that the telemt entrypoint reads `/etc/telemt/config.toml` and ends in the one `su-exec moav telemt` call; that the wstunnel entrypoint reads the path secret from `/state/keys/wstunnel-path.secret`, passes `--restrict-to "$WSTUNNEL_RESTRICT"` and ends in the one `setpriv` call.
 5. Run `scripts/validate.py`. It fails if the versions disagree.
 
 ## Develop
@@ -166,9 +189,9 @@ docker compose up -d
 docker compose logs -f
 ```
 
-`docker compose up` publishes 4443, 8388, 8389, 2096 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `moav-awg` needs `/dev/net/tun` on the host.
+`docker compose up` publishes 4443, 8388, 8389, 2096, 993, 8080 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `moav-awg` needs `/dev/net/tun` on the host.
 
-To run the data plane without the control plane, write a sing-box, an Xray and an AmneziaWG config to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
+To run the data plane without the control plane, write a sing-box, an Xray, a telemt and an AmneziaWG config, and the wstunnel path secret, to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
 
 ## Install on a node
 
@@ -181,8 +204,8 @@ ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav
 
 What it does, and what was learned getting there:
 
-1. `docker compose build` on the node, so the images are native. The five tags are `<service>.moav.public.dappnode.eth:<version>`.
-2. `docker save` of all five into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
+1. `docker compose build` on the node, so the images are native. The seven tags are `moav-<service>.moav.public.dappnode.eth:<version>`.
+2. `docker save` of all seven into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
 3. `POST /upload` (multipart, field `file`) to DAPPMANAGER on `dncore_network`. The answer is a file id, valid for 30 minutes.
 4. The install call, `packageInstallDev` with `{manifest, compose, setupWizard, imageFileId}`. `compose` and `setupWizard` are the file contents as strings. It goes to `POST /rpc` when the request fits there, and to `POST /mcp` when it does not (see below).
 5. Every call needs an admin browser session. The script mints one from the sessions secret in `DNCORE`, which root on the node can read. It is kept in memory and expires after 15 minutes. The MCP API key does not work for `/upload`.
@@ -190,13 +213,13 @@ What it does, and what was learned getting there:
 Two things are easy to get wrong:
 
 - **The manifest must already carry the release files.** For a release from IPFS, DAPPMANAGER folds `disclaimer.md`, `getting-started.md`, `prometheus-targets.json` and the dashboards into the manifest, and the DMS manager reads the last two back from `/package-manifest/<dnpName>`. The development install folds nothing. With the bare `dappnode_package.json` the package installs and DMS never hears of it. `dev-release.py` does the folding.
-- **`/rpc` takes 100 kB at most, so the install now goes through `/mcp`.** The request with two dashboards was about 90 kB; with the AmneziaWG dashboard it is 106 kB. `/mcp` takes about 1.6 MB, and DAPPMANAGER's MCP tool `dappnode_install_dev_package` is the same `packageInstallDev` call. `dev-release.py --transport` says which way a request has to go, and `--mcp` writes it as one stateless `tools/call`; the admin session is accepted there as well. DAPPMANAGER lists that tool only while "mutating MCP tools" are allowed on the node, a switch that is off by default. When it is off, `dev-install.sh` turns it on for the one call and off again, also when the call fails. On the test node no MCP API key exists, so nothing else could use the tools meanwhile; on a node that has one, turn the switch on yourself, or expect that window.
+- **`/rpc` takes 100 kB at most, so the install now goes through `/mcp`.** The request with two dashboards was about 90 kB; with the AmneziaWG dashboard it was 106 kB, and with the telemt dashboard it is about 138 kB. `/mcp` takes about 1.6 MB, and DAPPMANAGER's MCP tool `dappnode_install_dev_package` is the same `packageInstallDev` call. `dev-release.py --transport` says which way a request has to go, and `--mcp` writes it as one stateless `tools/call`; the admin session is accepted there as well. DAPPMANAGER lists that tool only while "mutating MCP tools" are allowed on the node, a switch that is off by default. When it is off, `dev-install.sh` turns it on for the one call and off again, also when the call fails. On the test node no MCP API key exists, so nothing else could use the tools meanwhile; on a node that has one, turn the switch on yourself, or expect that window.
 
 - **DMS reads a package's targets and dashboards again only when its version changes.** The DMS manager keeps one record per package with the version it last imported. A reinstall at the same version leaves Prometheus scraping the old targets: moving the sing-box target from `moav-exporters` to `moav-singbox` showed as a target that was down until the manifest and the image tags went from 0.1.0 to 0.1.1. A real release always has a new version; in the dev loop, bump it whenever `prometheus-targets.json` or a dashboard changes. A bump with the same targets (0.1.1 to 0.1.2) leaves both targets up and both dashboards in place. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up.
 
 The package is listed under "My custom packages" (`dappnode.dnp.isDev`). Running the script again replaces the containers and keeps the volumes. The development path does not show the disclaimer and does not check a signature, so neither is tested by it.
 
-`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. `dappnodesdk` 0.3.56 was run in its test mode, on a copy of the package: `build --skip_save --skip_upload` passes its validation, builds the four images and assembles a release directory with every release file. That was before `moav-awg` was added and has not been repeated with five. The upload, and an install from the hash it gives, have not been run.
+`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. `dappnodesdk` 0.3.56 was run in its test mode, on a copy of the package: `build --skip_save --skip_upload` passes its validation, builds the four images and assembles a release directory with every release file. That was before `moav-awg`, `moav-telemt` and `moav-wstunnel` were added and has not been repeated with seven. The upload, and an install from the hash it gives, have not been run.
 
 ## Checked so far
 
