@@ -46,7 +46,7 @@ Nothing of MoaV is copied here. Each image fetches MoaV's own entrypoints and ex
 
 | Package | What it does | Your IP is the exit | Ports | State |
 |---|---|---|---|---|
-| [`moav`](moav/) | MoaV server: Reality, Shadowsocks-2022, Snell (sing-box), XHTTP (Xray), Telegram MTProxy (telemt), AmneziaWG, AmneziaWG over wstunnel | **Yes** | 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp, 51821/udp | Runs; setup is manual |
+| [`moav`](moav/) | MoaV server: Reality, Shadowsocks-2022, Snell (sing-box), XHTTP (Xray), Telegram MTProxy (telemt), AmneziaWG, AmneziaWG over wstunnel | **Yes** | 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp, 51821/udp | Runs; no setup, bundles from the admin page |
 | [`moav-snowflake`](moav-snowflake/) | Tor Snowflake proxy, replaces DappNode's stock Snowflake package | No | 28000–28063/udp | Ready |
 | [`moav-conduit`](moav-conduit/) | Psiphon Conduit station | No | none (outbound only) | Ready |
 
@@ -71,7 +71,7 @@ ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav-snowflake   # or
 
 The package appears under **My custom packages**. Run it again to replace a build; volumes are kept. Full walkthrough, ports and settings: [docs/INSTALL.md](docs/INSTALL.md).
 
-**Setup of the `moav` package is manual in this release.** The built-in setup that creates keys, users and client configurations (the control plane) is not finished. Until it is, you write the server configurations to the package's `configs` volume yourself; [docs/INSTALL.md](docs/INSTALL.md) and [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md) say how. The two relay packages need no setup at all.
+**The `moav` package sets itself up.** At first start it makes its own keys and its first users, brings every protocol up, and puts an admin address and password on the package's page in the DappNode admin UI. Open the admin page with them to get each user's client bundle ([moav/getting-started.md](moav/getting-started.md)). The two relay packages need no setup at all.
 
 ---
 
@@ -101,10 +101,10 @@ Verified on a test node: every protocol in `moav` passes traffic with egress iso
 
 Open, in order of weight:
 
-- **Control plane for `moav`.** Keys, users, client bundles, and applying a changed config without Docker access. Not designed yet; requirements and open decisions are in [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md). Until it exists, `moav` is a preview with manual setup.
+- **Control plane for `moav`: phase 1 is built** (version 0.3.0): keys, first users, configs, reload without Docker access, the admin password through `data-send`, and a UI that shows each user's bundle. Still to come: creating and removing users from the UI (phase 2), then the status page, password rotation and the choice between IP and host name (phase 3). [docs/DESIGN-control-plane.md](docs/DESIGN-control-plane.md).
 - **Publishing.** Registry name (`public.dappnode.eth` proposed), signing key, and the DAppStore listing, with DappNode. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
 - **UDP egress isolation through sing-box** needs a capability the `moav-singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
-- **Reality is on 4443, not 443**, because DappNode's HTTPS package holds 443. The port may change in a later release, once the control plane can carry it into client configs.
+- **Reality is on 4443, not 443**, because DappNode's HTTPS package holds 443. The bundles carry 4443. The ports are constants of the package: a package cannot learn a remapped host port.
 
 Phases and what each one delivers: [docs/ROADMAP.md](docs/ROADMAP.md).
 

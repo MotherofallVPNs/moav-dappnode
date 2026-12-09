@@ -4,7 +4,7 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 
 ## One package, seven services
 
-`moav.public.dappnode.eth` is one DappNode package, and a DappNode package is one compose project. It runs seven containers: a controller, five protocol services and one exporter service. It needs no domain and no TLS certificate ("domainless"): every protocol in it either borrows the TLS identity of an existing website (Reality) or uses none.
+`moav.public.dappnode.eth` is one DappNode package, and a DappNode package is one compose project. It runs seven containers: the control plane, five protocol services and one exporter service. It needs no domain and no TLS certificate ("domainless"): every protocol in it either borrows the TLS identity of an existing website (Reality) or uses none.
 
 ```
                        internet
@@ -21,8 +21,8 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
           +----------------------------+--------------------------------+
                                        |                   metrics      awgmetrics
                                  +------------+            (xray)         (awg)
-                                 | moav-admin |  stub         |              |
-                                 +------------+               v              v
+                                 | moav-admin |  control      |              |
+                                 |  plane     |               v              v
                                                          +-------------------------+
                                                          |     moav-exporters      |
                                                          +-------------------------+
@@ -60,13 +60,12 @@ DappNode gives a package no network of its own: every package on a node shares t
 
 ## How a protocol service starts
 
-MoaV renders its configs on the host and bind-mounts them. DappNode allows no bind mounts, so here a config arrives on the `configs` volume. Each protocol service has a thin `dappnode-entrypoint.sh` in front of MoaV's own, unmodified entrypoint:
+MoaV renders its configs on the host and bind-mounts them. DappNode allows no bind mounts, so here `moav-admin` renders them and a config arrives on the `configs` volume. Each protocol service has a thin `dappnode-entrypoint.sh` in front of MoaV's own, unmodified entrypoint:
 
-1. **Wait.** With no config on the volume the service idles. It does not exit, so there is no restart loop. It checks again every 10 seconds.
-2. **Pin.** When a config appears, the service makes a private runtime copy and overwrites the parts that must not be left to a rendered config (below). The copy on `configs` is not touched.
+1. **Wait.** Until the volume holds this service's config and `configs/.generation` (written last, so the set is whole), the service idles. It does not exit, so there is no restart loop. It checks again every 10 seconds. A protocol that is switched off has its config removed, and its service idles the same way.
+2. **Pin.** When both are there, the service makes a private runtime copy and overwrites the parts that must not be left to a rendered config (below). The copy on `configs` is not touched.
 3. **Hand over.** MoaV's entrypoint starts the daemon on that copy.
-
-A config is read once, at start. A changed config needs a restart of that service: nothing reloads yet (see [Control plane status](#control-plane-status)).
+4. **Watch.** A background loop polls `.generation` every 5 seconds. The generation changes when an installed config does. If this service's own config differs from the one it started on, the service exits cleanly, Docker's `restart: unless-stopped` starts it again, and step 2 pins the new config. `moav-awg` is the exception: it strips the new config the way MoaV's entrypoint does and applies it with `awg syncconf`, so a peer is added or removed with no tunnel dropped, and it exits only when the interface section changed or the config is gone.
 
 What is pinned, whatever a rendered config says:
 
@@ -96,25 +95,27 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 
 ## Control plane status
 
-**The package-side control plane is not designed and not built.** [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) lists what is stubbed, nine requirements and nine open decisions. In short:
+**Phase 1 of [DESIGN-control-plane.md](DESIGN-control-plane.md) is built** (version 0.3.0). [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) says where it lives and what the protocol services expect of a config.
 
 | Part | State |
 |---|---|
-| `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel`, `moav-awg`: start on a config, with the pins above | Built, checked on the test node |
+| `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel`, `moav-awg`: start on a config, with the pins above, and follow a changed generation | Built, checked on the test node |
 | Exporters, scrape targets, dashboards | Built, checked on the test node |
-| `moav-admin` service | **Stub.** One static page. No keys, no users, no configs |
-| Setup wizard | The ten values are stored as environment on `moav-admin`. **Nothing reads them** |
-| Keys and secrets generated in the container | Not built |
-| Server configs rendered to `configs` | Not built |
-| Users: add, revoke, list, client bundles | Not built |
-| Reload on a changed config, without Docker access | Not built. A restart of the service is needed |
-| Protocol toggles | Not built. A service idles only when it has no config |
-| Admin page with a login | Not built |
-| Public address for the client configs | Not built. The manifest declares no `globalEnvs` |
+| `moav-admin`: the reconcile (keys in `state/server/`, users, server configs, `.generation`), run at every start | **Built** |
+| Setup wizard | **Read.** The seven toggles, the Reality target, the telemt front domain and the user count are read from `moav-admin`'s environment at every start |
+| Admin password: made on first start, stored as a hash, handed over once through `data-send`; the admin URL at every start | **Built** |
+| Admin UI on 8443, never published: login, overview, users, each user's bundle (`moav://` link and QR, per-protocol files, client guide), rendered on demand in memory | **Built**, phase 1 scope |
+| Public address for the bundles | **Built.** DappNode's global `PUBLIC_IP`, through the manifest's `globalEnvs` |
+| Reload without Docker access | **Built.** A watcher in each protocol service; `awg syncconf` for AmneziaWG |
+| Protocol toggles | **Built.** A protocol that is off has its config removed and its service idles |
+| Create and revoke users, regenerate bundles, last-seen from the metrics | Phase 2. Not built |
+| Status page with the AmneziaWG peer list, password rotation, IP or host name, UPnP and CGNAT warning | Phase 3. Not built |
 
-So, as shipped, no config is ever written, the five protocol services idle, and the package relays nothing. Every end-to-end check so far used server configs written to the `configs` volume by hand, with the keys, the user and the client config made outside the package.
+What comes from MoaV, by checksum: its libraries (`keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`), `generate-user.sh`, the sing-box and Xray config templates, and the stylesheet of its admin page. Its `bootstrap.sh` and `user-add.sh` are not reused: the reconcile does their work without Docker or host paths, in the same order.
 
-One decision in that file is taken and built: the sing-box exporter runs inside the `moav-singbox` container, so the Clash API never leaves localhost.
+Two things the package changes in MoaV's code at build time, each checked to hit exactly one line: the three places that write Reality's port as 443 read `PORT_REALITY` instead (4443 here), and a stand-in `wg` does `genkey` and `pubkey` with openssl. Neither is copied into the repo.
+
+One decision in the design text was not followed: there is no separate server-wide Telegram secret. MoaV makes one telemt secret per user and keeps it with the user, and so does the reconcile.
 
 ## What comes from MoaV
 

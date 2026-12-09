@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %} · Users{% endblock %}
+{% block body %}
+<div class="section">
+    <div class="section-head"><h2>Users</h2><span class="user-date">{{ users|length }}</span></div>
+    {% if users %}
+    <table>
+        <thead><tr><th>User</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+        {% for u in users %}
+            <tr>
+                <td class="user-name">{{ u.id }}</td>
+                <td class="user-date">{{ u.created_at or "-" }}</td>
+                <td style="text-align:right"><a class="dl-link" href="/users/{{ u.id }}">Open bundle</a></td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty-msg">No users.</div>
+    {% endif %}
+</div>
+{% endblock %}

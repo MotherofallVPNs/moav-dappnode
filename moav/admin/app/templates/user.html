@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %} · {{ user.id }}{% endblock %}
+{% block body %}
+<div class="section">
+    <div class="section-head">
+        <h2>Bundle for {{ user.id }}</h2>
+        <span>
+            {% if has_readme %}<a class="btn btn-blue" href="/users/{{ user.id }}/files/README.html" target="_blank" rel="noopener">Client guide</a>{% endif %}
+            <a class="btn btn-green" href="/users/{{ user.id }}/bundle.zip">Download all</a>
+        </span>
+    </div>
+    <div class="section-body">
+        <p class="hint">Made when you opened this page, from the server's keys and this user's credentials. Nothing is stored. Send it over a channel you would send a password on.</p>
+    </div>
+</div>
+
+{% if moav_link %}
+<div class="section">
+    <div class="section-head"><h2>moav:// link</h2><span class="user-date">every protocol below in one link, for moav-client</span></div>
+    <div class="section-body qr-row">
+        <div class="qr">{{ moav_qr|safe }}</div>
+        <div class="grow">
+            <pre class="secret" id="moav-link">{{ moav_link }}</pre>
+            <button class="btn" data-copy="moav-link">Copy</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if tg_link %}
+<div class="section">
+    <div class="section-head"><h2>Telegram proxy</h2><span class="user-date">open the link in a phone that has Telegram</span></div>
+    <div class="section-body qr-row">
+        <div class="qr">{{ tg_qr|safe }}</div>
+        <div class="grow">
+            <pre class="secret" id="tg-link">{{ tg_link }}</pre>
+            <button class="btn" data-copy="tg-link">Copy</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="section">
+    <div class="section-head"><h2>Files</h2><span class="user-date">{{ files|length }}</span></div>
+    <div class="section-body">
+        {% if wstunnel %}<p class="hint">The <code>-aws</code> pair is AmneziaWG over wstunnel: run the command in the <code>-command.txt</code> file first, then bring up the <code>-aws.conf</code> tunnel.</p>{% endif %}
+        {% for f in files %}
+        <details>
+            <summary><span class="user-name">{{ f.name }}</span>
+                <a class="dl-link" href="/users/{{ user.id }}/files/{{ f.name }}">Download</a></summary>
+            <pre class="secret" id="file-{{ loop.index }}">{{ f.text }}</pre>
+            <button class="btn" data-copy="file-{{ loop.index }}">Copy</button>
+        </details>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}
