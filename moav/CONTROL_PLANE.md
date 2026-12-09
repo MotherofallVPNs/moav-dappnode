@@ -2,13 +2,14 @@
 
 The design is [docs/DESIGN-control-plane.md](../docs/DESIGN-control-plane.md). This page only says where it lives in the package and what the protocol services expect of the configs it renders.
 
-**State: phase 1 is built** (version 0.3.0): `moav-admin` makes the keys and the first users, renders every enabled protocol's config, tells the protocol services when a config changes, hands the owner an admin address and password through `data-send`, and serves the UI. Creating and revoking users from the UI is phase 2, and the status page, password rotation and the address choice are phase 3. [ARCHITECTURE.md, "Control plane status"](../docs/ARCHITECTURE.md#control-plane-status) has the table.
+**State: phases 1 and 2 are built** (version 0.4.0): `moav-admin` makes the keys and the first users, renders every enabled protocol's config, tells the protocol services when a config changes, hands the owner an admin address and password through `data-send`, serves the UI, and creates, revokes and regenerates users (section 7 of the design says how). The status page, password rotation and the address choice are phase 3. [ARCHITECTURE.md, "Control plane status"](../docs/ARCHITECTURE.md#control-plane-status) has the table.
 
 ## Where it lives
 
 | What | Where |
 |---|---|
-| The reconcile: keys, users, configs, generation | [admin/bin/reconcile.sh](admin/bin/reconcile.sh) |
+| The reconcile: keys, users (and their create, revoke, regenerate actions), configs, generation | [admin/bin/reconcile.sh](admin/bin/reconcile.sh) |
+| The users API, the last-seen tracker | [admin/app/users.py](admin/app/users.py), [admin/app/lastseen.py](admin/app/lastseen.py) |
 | The UI, the API, the password and the hand-off | [admin/app/](admin/app/) |
 | What is fetched from MoaV, by checksum | [admin/Dockerfile](admin/Dockerfile) |
 | The generation watchers | the `watch_generation` function in each protocol service's `dappnode-entrypoint.sh` |

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %} · Revoke {{ user.id }}{% endblock %}
+{% block body %}
+<div class="section">
+    <div class="section-head"><h2>Revoke {{ user.id }}?</h2></div>
+    <div class="section-body">
+        <p>This removes <strong>{{ user.id }}</strong> from every protocol: Reality, Shadowsocks-2022, Snell, XHTTP, the AmneziaWG peer and the Telegram proxy secret. Their bundle stops working at once, and open connections end when the services restart (a few seconds). The AmneziaWG peer is removed without restarting that service.</p>
+        <p class="hint">Their credentials are not deleted: they are moved to <code>revoked/</code> in this package's state, for your records, and nothing uses them. Creating a user with the same name later makes a new one.</p>
+        <p>
+            <button class="btn btn-red" data-method="DELETE" data-url="/api/users/{{ user.id }}" data-go="/users">Revoke {{ user.id }}</button>
+            <a class="btn" href="/users">Cancel</a>
+        </p>
+        <p class="hint" id="form-msg" role="status"></p>
+    </div>
+</div>
+{% endblock %}

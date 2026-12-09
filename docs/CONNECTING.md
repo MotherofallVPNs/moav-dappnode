@@ -27,7 +27,13 @@ Notes that are specific to this package:
 
 ## How a user gets a config
 
-Open the admin page (the address and the password reach you as the package's `admin-url` and `admin-password`; see [INSTALL.md](INSTALL.md#after-the-install)), pick a user, and take the bundle. It is the same bundle a MoaV server writes, rendered by MoaV's own scripts from the node's keys and that user's credentials:
+Open the admin page (the address and the password reach you as the package's `admin-url` and `admin-password`; see [INSTALL.md](INSTALL.md#after-the-install)). Under **Users**, type a name and press **Create** (or pick a user you already have), and the page opens that person's bundle. Hand them the `moav://` link, or let them scan its QR code, or send the files. The flow, in order:
+
+1. **Create** the user: one reconcile writes their credentials to the package's `state`, renders every server config again, and the protocol services pick it up (a few seconds; AmneziaWG without a restart).
+2. **Open the bundle** and give it to them. They import the `moav://` link in [moav-client](https://moav.sh/docs/client/), or use the file for one protocol in a client they already have, or open the Telegram link on a phone.
+3. **Revoke** them when they should no longer have access: the user is taken out of every config at once, and what they were given stops working. **Regenerate** gives them new secrets and revokes the old bundle without removing the user.
+
+It is the same bundle a MoaV server writes, rendered by MoaV's own scripts from the node's keys and that user's credentials:
 
 - **`moav-bundle.txt`**: one [`moav://` URL](https://moav.sh/docs/moav-bundle/) with the whole bundle in it. The page shows it as a link and a QR code, for [moav-client](https://moav.sh/docs/client/) and the apps that take it.
 - **One file per protocol**: `reality.txt` and `reality-singbox.json`, `shadowsocks.txt` and `shadowsocks-singbox.json`, `xhttp-vless.txt`, `snell.txt`, `telegram-proxy-link.txt`, the AmneziaWG `.conf`, and `subscription.txt` (the share links, one per line).
@@ -36,7 +42,7 @@ Open the admin page (the address and the password reach you as the package's `ad
 
 Only the protocols that are switched on appear. Every file is rendered when you ask for it and held in memory; the package stores no bundle. The host in them is the node's public address.
 
-A bundle is a working credential. Hand it over the way you would a password ([Sharing bundles safely](https://moav.sh/docs/OPSEC/#sharing-bundles-safely)). Creating and revoking users is not in the page yet; see [ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status).
+A bundle is a working credential. Hand it over the way you would a password ([Sharing bundles safely](https://moav.sh/docs/OPSEC/#sharing-bundles-safely)). **Regenerating a user's credentials makes their old bundle stop working**: anything already handed out, on any device, has to be replaced by the new one. The same is true after changing the Reality target or the Telegram front domain in the setup, which change what a bundle says.
 
 ## Connect with moav-client
 
