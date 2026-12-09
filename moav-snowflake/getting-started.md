@@ -18,10 +18,8 @@ Without forwarded ports the proxy still works, but fewer people can use it.
 
 Both are under the package's **Config** tab.
 
-| Setting | Default | What it does |
-|---|---|---|
-| Maximum clients | 20 | People served at the same time. The highest value is 32. |
-| Upload limit (Mbit/s) | 5 | A cap on Snowflake's upload. Enter 0 for no limit. |
+- **Maximum clients** (default 20): people served at the same time. The highest value is 32.
+- **Upload limit, in Mbit/s** (default 5): a cap on Snowflake's upload. Enter 0 for no limit.
 
 The upload limit applies to this package only. Your validators, nodes and other packages keep their full speed.
 
