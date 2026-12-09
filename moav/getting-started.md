@@ -1,6 +1,6 @@
 # MoaV is installed
 
-> **This version is a scaffold and relays nothing.** The part that creates keys, users and client configurations (the control plane) is not built yet. Until it is, the `singbox` and `xray` services wait idle and `http://moav.public.dappnode` shows a placeholder. Everything below describes how the package behaves once that part exists.
+> **This version is a scaffold and relays nothing.** The part that creates keys, users and client configurations (the control plane) is not built yet. Until it is, the `singbox`, `xray` and `awg` services wait idle and `http://moav.public.dappnode` shows a placeholder. Everything below describes how the package behaves once that part exists.
 
 MoaV turns your DappNode into a proxy server for people you choose. They connect to your node from a censored network and reach the open internet through it.
 
@@ -27,14 +27,14 @@ People who use your MoaV server can reach the public internet and nothing else. 
 
 A name that resolves to one of these addresses is refused as well. Egress isolation is always on. This package has no setting to turn it off.
 
-**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability this package does not ask for. Until that is settled, treat UDP isolation as weaker than TCP isolation. Xray (XHTTP) checks every packet and is not affected.
+**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability the `singbox` service does not have. Until that is settled, treat UDP isolation through sing-box as weaker than TCP isolation. Xray (XHTTP) and AmneziaWG check every packet and are not affected.
 
 ## What "domainless" means
 
 This first release needs no domain name and no TLS certificate.
 
-- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), and XHTTP with Reality (on Xray). Reality borrows the TLS identity of an existing website, which is why no certificate is needed.
-- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels. AmneziaWG and Telegram MTProxy come in a later version.
+- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), and AmneziaWG. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
+- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels. AmneziaWG over wstunnel and Telegram MTProxy come in a later version.
 - **Clients connect to your home address.** If your ISP changes your IP address, the configurations you handed out may stop working until they are issued again.
 - **There is no fallback.** If a censor blocks your home IP address, no CDN or second route stands in front of it.
 - **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. Snowflake still can.
@@ -47,9 +47,11 @@ This first release needs no domain name and no TLS certificate.
 | 8388/tcp and 8388/udp | Shadowsocks-2022 | `singbox` |
 | 8389/tcp | Snell | `singbox` |
 | 2096/tcp | XHTTP | `xray` |
+| 51821/udp | AmneziaWG | `awg` |
 
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
+- **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
 - **Port 443 is also used by DappNode's HTTPS package.** If that package is installed, this one fails to install and DappNode rolls the install back.
 
 ## Admin page
@@ -64,17 +66,17 @@ Under the package's **Config** tab. In this version they are stored and not yet 
 
 | Setting | Default | What it does |
 |---|---|---|
-| Reality, XHTTP, Shadowsocks-2022, Snell | on | Which protocols to offer |
+| Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG | on | Which protocols to offer |
 | Reality target | `dl.google.com:443` | The website Reality imitates. Avoid very well-known sites |
 | Users to create | 1 | Users created at first start |
 
 ## Dashboards
 
-If you have the **DMS** package installed, two dashboards appear on their own within a minute:
+If you have the **DMS** package installed, three dashboards appear on their own within a minute:
 
 1. Open Grafana at `http://dms.dappnode`.
 2. Go to the folder **moav.public dashboards**.
-3. Open **MoaV - sing-box** or **MoaV - Xray (XHTTP)**.
+3. Open **MoaV - sing-box**, **MoaV - Xray (XHTTP)** or **MoaV - AmneziaWG**.
 
 They show connections, traffic and active users. Country panels show `XX` and the site-analytics panels stay empty: this version ships no GeoIP database and no site analytics. Totals cover the time range you select, within DMS's history (15 days by default).
 
