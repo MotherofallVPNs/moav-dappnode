@@ -2,7 +2,7 @@
 
 DappNode package `moav-snowflake.public.dappnode.eth`: a Tor Snowflake proxy with a client limit, a Snowflake-only upload cap, and DMS monitoring with lifetime totals. Phase 1 of [the roadmap](../docs/ROADMAP.md). It replaces DappNode's `snowflake.public.dappnode.eth`.
 
-**State: scaffold. Built and run locally with Docker. Not yet installed on a DappNode.**
+**State: running on the test node (0.1.0). Relaying real Snowflake clients, and its metrics are queryable in DMS. See [Checked on the test node](#checked-on-the-test-node).**
 
 ## Layout
 
@@ -22,6 +22,8 @@ moav-snowflake/
 ├── exporter/
 │   └── Dockerfile
 └── scripts/
+    ├── dev-install.sh                 build and install on a node, no IPFS
+    ├── dev-release.py                 builds the install request for it
     ├── validate.py                    offline checks
     └── gen-dms-dashboard.py           derives the dashboard from MoaV's
 ```
@@ -87,7 +89,14 @@ Running it joins the real Snowflake network: the proxy registers with Tor's brok
 
 On Docker Desktop the upload limiter cannot be installed (its kernel has no `ifb` module), and the proxy refuses to start with a limit set. That is MoaV's fail-closed behaviour. Set `SNOWFLAKE_BANDWIDTH` to `"0"` in an override file to run it there.
 
-Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on the test node with DappNode's MCP tools (`dappnode_validate_package`, `dappnode_install_dev_package`).
+Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on a node with the same script as the `moav` package:
+
+```bash
+rsync -a --delete moav-snowflake/ root@<node>:/root/moav-snowflake-build/
+ssh root@<node> /root/moav-snowflake-build/scripts/dev-install.sh
+```
+
+`dev-release.py` here differs from the core package's in one thing: this package has no disclaimer (it relays into Tor and is not an exit), so a missing `disclaimer.md` is allowed. The request is about 38 kB and goes to `/rpc`; the `/mcp` fallback is kept for a larger one. DMS reads the scrape targets only when the package version changes, so bump `version` in the manifest and the two image tags in the compose after touching `prometheus-targets.json`.
 
 ## Checked so far
 
@@ -102,20 +111,30 @@ Locally, on Docker 29 (arm64):
 - `docker compose stop` ends the proxy cleanly in under two seconds.
 - With a limit set and no `ifb` module, the proxy fails closed as described above.
 
-## To check on the test node
+## Checked on the test node
 
-From the roadmap, plus what the scaffold raised:
+Milestone 5. Installed with `scripts/dev-install.sh` on the DappNode test node, next to the running `moav` core package and DMS 2.0.3, which were left alone. Package version 0.1.0, no changes to the package were needed after the scaffold.
 
-- [ ] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
-- [ ] `notInstalledPackages` blocks the install while DappNode's Snowflake is present.
-- [ ] **The limiter installs inside the container.** It needs the host's `ifb`, `cls_fw`, `act_mirred` and nftables modules, loaded on demand from a container that has only `NET_ADMIN`. If it does not, the default limit of 5 leaves the proxy in a restart loop.
-- [ ] `NAT type: unrestricted` with the 64 ports forwarded.
-- [ ] UDP ports in use per connected client.
-- [ ] Duration of one NAT renewal pass with 64 ports, and whether a typical router accepts 64 UPnP entries.
-- [ ] `deploy.resources.limits` shows up in `docker inspect`.
-- [ ] DappNode's own package really publishes one port.
-- [ ] DMS imports the dashboard as `moav-snowflake-public-overview`, and both targets are up.
-- [ ] An amd64 build.
+- [x] DAPPMANAGER accepted the manifest, compose and wizard, and DMS received the dashboard (`moav-snowflake.public-overview`) and both scrape targets through `/package-manifest`.
+- [x] **The limiter installs inside the container.** With only `NET_ADMIN`, `SETUID` and `SETGID` added, the supervisor set up the 5 Mbit/s CAKE limit on uid 60999 and the proxy started as that user. Both containers have 0 restarts.
+- [x] **Registered and served real clients.** The proxy reported `NAT type: open`, polled the Tor broker and, in the first ten minutes, completed connections from four countries (CN, DE, IR, KE). Its summary log lines show completed connections and traffic relayed in both directions.
+- [x] 64 UDP ports (28000 to 28063) are published, one binding each. `deploy.resources.limits` is applied (256 MB, 0.5 CPU for the proxy).
+- [x] No bind mounts and no host node-exporter: both services use named volumes only.
+- [x] Both DMS targets are `up` at the Prometheus on `172.33.0.13`.
+- [x] The seven series the dashboard queries all exist in DMS: `moav_snowflake_relayed_bytes_total`, `moav_snowflake_completed_connections_total`, `moav_snowflake_relayed_bytes_window`, `tor_snowflake_proxy_connections_total` (by country), `tor_snowflake_proxy_connection_timeouts_total`, `tor_snowflake_proxy_traffic_inbound_bytes_total`, `tor_snowflake_proxy_traffic_outbound_bytes_total`.
+- [x] The counters move: across 100 seconds `moav_snowflake_relayed_bytes_total` went from 82000 to 91000 while the proxy log reported relayed traffic.
+
+Two things the metrics showed:
+
+- The proxy's own `tor_snowflake_proxy_traffic_*_bytes_total` counts in kilobytes, whatever its name says. The MoaV exporter's `moav_snowflake_relayed_bytes_total` is in bytes (it is the kilobyte figure from the log times 1000, so it has that resolution).
+- The Grafana dashboard itself was not opened on the node: Grafana asks for a login and no credentials were used. What was checked is that DAPPMANAGER holds the dashboard in the manifest DMS reads, and that every series in its queries returns data.
+
+Still open:
+
+- [ ] `notInstalledPackages` blocking the install while DappNode's own Snowflake is present. The field is in the manifest and passes DappNode's schema, but the node had no stock Snowflake package to test against, and installing one was out of scope.
+- [ ] UDP ports in use per connected client, and the duration of a NAT renewal pass with 64 ports. The node has a public address, so NAT was `open` and neither came up. Needs a home router.
+- [x] An amd64 build runs (the node is x86_64). The arm64 build has only been made locally.
+- [ ] Behaviour with many clients connected at once, to see the 256 MB limit under load. At most a few were connected together in this run.
 
 ## Open points
 

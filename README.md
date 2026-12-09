@@ -2,7 +2,7 @@
 
 DappNode packages for [MoaV](https://github.com/MotherofallVPNs/MoaV) (Mother of All VPNs), the open-source, self-hosted, multi-protocol censorship-circumvention stack.
 
-This repo is private for now. It holds the design docs and the first package, [`moav-snowflake/`](moav-snowflake/), as a scaffold that builds and runs locally and has not yet been installed on a DappNode.
+This repo is private for now. It holds the design docs and the first package, [`moav-snowflake/`](moav-snowflake/), as a package that is installed and relaying on the test node.
 
 ## Status
 
@@ -11,7 +11,7 @@ This repo is private for now. It holds the design docs and the first package, [`
 | Phase | What | State |
 |---|---|---|
 | 0 | MoaV prerequisite (egress isolation in core) | Approved, not started |
-| 1 | `moav-snowflake` package, replacing DappNode's Snowflake | Scaffolded in [`moav-snowflake/`](moav-snowflake/), test node next |
+| 1 | `moav-snowflake` package, replacing DappNode's Snowflake | Running on the test node: relaying real clients, metrics in DMS ([`moav-snowflake/`](moav-snowflake/)) |
 | 2 | `moav` domainless MVP | Planned |
 | 3 | AmneziaWG, wstunnel, Telegram, `moav-conduit` | Planned |
 | 4 | Publish (registry, signing key, store listing) | Planned, needs DappNode's answers |
