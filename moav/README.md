@@ -2,7 +2,7 @@
 
 DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md).
 
-**State: scaffold. The images build and the package starts locally with Docker, but it relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Not yet installed on a DappNode.**
+**State: scaffold, installed on the test node. The package installs through DAPPMANAGER and runs, and DMS scrapes it. As shipped it still relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Reality was checked end to end with a server config written to the `configs` volume by hand ([Checked so far](#checked-so-far)).**
 
 ## Layout
 
@@ -34,7 +34,9 @@ moav/
 │   └── entrypoint.sh                  runs both exporters
 └── scripts/
     ├── validate.py                    offline checks
-    └── gen-dms-dashboards.py          derives the dashboards from MoaV's
+    ├── gen-dms-dashboards.py          derives the dashboards from MoaV's
+    ├── dev-install.sh                 builds and installs on a node, without IPFS
+    └── dev-release.py                 the install request, with the release files folded in
 ```
 
 The release files sit in the package root because DappNode only looks there.
@@ -81,6 +83,7 @@ Added for DappNode:
 - **Start-up gate.** MoaV's entrypoints exit when there is no config. Here that would be a restart loop until the control plane exists, so `dappnode-entrypoint.sh` idles until a config appears.
 - **Egress isolation pinned on.** MoaV has an `EGRESS_ISOLATION` switch. The entrypoints set it to `on` after reading the environment, and the compose does not carry it, so it is not a setting (DECISIONS, section 4).
 - **Non-root from the start**, and the `setpriv` shim that follows from it.
+- **`/tmp` emptied at every start** of `singbox`. MoaV runs the container read-only with a tmpfs on `/tmp`; DappNode accepts neither compose key, and a restarted container keeps its filesystem. MoaV's entrypoint skips log scrubbing when its FIFO in `/tmp` already exists, so without this a restart wrote user names next to destinations to the `logs` volume. The Dockerfile fails the build if the FIFO moves.
 - **One `exporters` container** for both exporters, as `nobody`. `CLASH_API` is the full alias, not MoaV's container name.
 - **No GeoIP, no site analytics.** `maxminddb` and `exporters/lib/sitestats.py` are left out, so the exporters are stdlib-only.
 - **No source-compile fallback for Xray.** MoaV compiles Xray when the release download fails. Here the build fails instead.
@@ -123,11 +126,37 @@ docker compose logs -f
 
 To run the data plane without the control plane, write a sing-box and an Xray config to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
 
-Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on the test node with DappNode's MCP tools (`dappnode_validate_package`, `dappnode_install_dev_package`).
+## Install on a node
+
+Without IPFS and without publishing anything, through DAPPMANAGER's development install (`packageInstallDev`, present in 0.2.128). Copy the package to the node and run the script there as root:
+
+```bash
+rsync -a --delete moav/ root@<node>:/root/moav-build/
+ssh root@<node> /root/moav-build/scripts/dev-install.sh
+```
+
+What it does, and what was learned getting there:
+
+1. `docker compose build` on the node, so the images are native. The four tags are `<service>.moav.public.dappnode.eth:<version>`.
+2. `docker save` of all four into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
+3. `POST /upload` (multipart, field `file`) to DAPPMANAGER on `dncore_network`. The answer is a file id, valid for 30 minutes.
+4. `POST /rpc` with `{"method": "packageInstallDev", "params": [{manifest, compose, setupWizard, imageFileId}]}`. `compose` and `setupWizard` are the file contents as strings.
+5. Both calls need an admin browser session. The script mints one from the sessions secret in `DNCORE`, which root on the node can read. It is kept in memory and expires after 15 minutes. The MCP API key does not work for `/upload`.
+
+Two things are easy to get wrong:
+
+- **The manifest must already carry the release files.** For a release from IPFS, DAPPMANAGER folds `disclaimer.md`, `getting-started.md`, `prometheus-targets.json` and the dashboards into the manifest, and the DMS manager reads the last two back from `/package-manifest/<dnpName>`. The development install folds nothing. With the bare `dappnode_package.json` the package installs and DMS never hears of it. `dev-release.py` does the folding.
+- **`/rpc` takes 100 kB at most.** The request with both dashboards is about 90 kB. `dev-release.py` stops with a message when it goes over. The MCP endpoint has a larger limit and would be the way round it.
+
+The package is listed under "My custom packages" (`dappnode.dnp.isDev`). Running the script again replaces the containers and keeps the volumes. The development path does not show the disclaimer and does not check a signature, so neither is tested by it.
+
+`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. Not run yet.
 
 ## Checked so far
 
-Locally, on Docker 29 (arm64). Not on a DappNode.
+### Locally
+
+On Docker 29 (arm64).
 
 - `scripts/validate.py` passes, and so do DappNode's own published validators (`@dappnode/schemas` 0.1.21: manifest schema, setup-wizard schema, compose rules). All JSON files parse, and the shell scripts pass `bash -n`, `sh -n` and `shellcheck`.
 - The four images build from the pinned inputs for arm64, and cross-build for amd64. Both binaries report the pinned version on both architectures.
@@ -141,23 +170,44 @@ Locally, on Docker 29 (arm64). Not on a DappNode.
   - The sing-box log on the `logs` volume carries user names and no destinations, and the exporter counts the connections per user from it.
 - Every service stops in about a second, idle or running.
 
-Not exercised: Reality, Snell and XHTTP with a real client; UDP; a build with `dappnodesdk`.
+### On the test node
 
-One observation about MoaV, not this package: the scrubbed sing-box log stayed empty after a handful of connections and filled once more had accumulated, which looks like block buffering in the scrubber. On a quiet server the per-user panels would lag.
+DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public IP and no UPnP. Installed with `scripts/dev-install.sh`.
+
+- The four images build natively for amd64. DAPPMANAGER's validation accepts the manifest, the compose and the wizard, and all four containers start and stay up.
+- `docker inspect` on the node shows uid 2000 (`nobody` for `exporters`), `CapDrop: [ALL]`, no `CapAdd`, `no-new-privileges`, and the `deploy` limits as memory and CPU limits. The four volumes come up owned by uid 2000 and survive a reinstall.
+- `singbox` binds 443 and `admin` binds 80 as uid 2000 with no capability. `http://moav.public.dappnode` answers from another package's container; `admin` publishes no port.
+- **Reality passes traffic.** The control plane is a stub, so the server config was written by hand: MoaV's template cut down to the `vless-reality-in` inbound, with a key pair, a short id and one user generated by `sing-box generate` on the node. The client side is what MoaV's `generate-user.sh` writes for a user.
+  - A sing-box 1.14.6 client on another network, with a local SOCKS and HTTP port: `curl` through it reports the node's IP as the exit, and a direct `curl` reports the client's own.
+  - moav-client 1.5.0 (`proxy-core` and its sing-box) with the same share link: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. The dashboard itself was not looked at.
+- **Egress isolation through Reality, TCP.** `my.dappnode`, DAPPMANAGER by address on both DappNode networks, this package's `admin` by name and by address, DMS's Prometheus by name, `127.0.0.1` and `169.254.169.254` are all refused, while a public site loads.
+- **DMS.** The manager wrote both targets to Prometheus' `file_sd` directory and imported both dashboards, as `moav-public-singbox` and `moav-public-xray`, into a `moav.public dashboards` folder. Both targets are `up`. After Reality traffic, `singbox_user_connections{package="moav.public.dappnode.eth",user="…"}` returns the user's count from Prometheus and through Grafana's datasource, and `increase(…[5m])` follows it.
+- The series that come from the Clash API (`singbox_protocol_connections`, `singbox_protocol_bytes_up` and `_down`, `singbox_active_connections`, `singbox_version_info`) are empty: the hand-written config has no Clash API, because how the exporter reaches it is not decided ([CONTROL_PLANE.md](CONTROL_PLANE.md), open decision 4). As an experiment the Clash API was switched on with no secret on the package network: the exporter in its own container reached it and the series filled, labelled `protocol="vless/vless-reality-in"`. It was switched off again.
+- A `docker restart` of `singbox` used to leave the log unscrubbed (see "Added for DappNode"). With `/tmp` emptied at start, scrubbing is on after every restart and the file on the `logs` volume holds no destination.
+
+Not exercised: Snell, Shadowsocks-2022 and XHTTP on the node; UDP; a build with `dappnodesdk`; the moav-client dashboard.
+
+Two observations about MoaV, not this package:
+
+- The scrubbed sing-box log stays empty after a handful of connections and fills once about 4 kB have accumulated. The scrubber is `awk` reading a FIFO, `awk` is `mawk` in `debian:bookworm-slim`, and `mawk` reads its input in blocks unless it is started with `-W interactive`. The counters catch up, but on a quiet server the per-user panels lag by a few connections, and what is in the block when the container stops is lost. The copy of the log on the container's stdout lags the same way.
+- The exporter learns traffic by polling the Clash API's open connections every 15 seconds, so a connection that opens and closes between two polls is not counted in the per-protocol series.
 
 ## To check on the test node
 
-- [ ] DAPPMANAGER's own validation accepts the manifest, compose, wizard and `disclaimer.md`, and shows the disclaimer as must-accept.
-- [ ] 443 and 80 bind as uid 2000 with no capability (`net.ipv4.ip_unprivileged_port_start` is 0 inside a package container).
+- [x] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
+- [ ] The disclaimer is shown as must-accept. The development install does not show it.
+- [x] 443 and 80 bind as uid 2000 with no capability.
 - [ ] The install fails cleanly when the HTTPS package already holds 443, and what the owner sees.
-- [ ] UPnP forwards 443/tcp, 8388/tcp+udp, 8389/tcp and 2096/tcp, and they are reachable from outside.
-- [ ] Egress isolation against the real targets: `my.dappnode`, another package, `172.33.0.0/16`, `10.20.0.0/24`, the LAN and the router. TCP and UDP.
-- [ ] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive an update.
+- [ ] UPnP forwards 443/tcp, 8388/tcp+udp, 8389/tcp and 2096/tcp. The test node has a public IP and no UPnP; 443/tcp is reachable from outside.
+- [x] Egress isolation over TCP against `my.dappnode`, other packages and both DappNode networks.
+- [ ] Egress isolation over UDP, and against a LAN and a router. The test node has neither.
+- [x] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive a reinstall.
 - [ ] Backup and restore of `state` and `configs` as uid 2000.
-- [ ] DMS imports both dashboards as `moav-public-singbox` and `moav-public-xray`, and both targets are up.
-- [ ] `deploy.resources.limits` shows up in `docker inspect`.
-- [ ] `http://moav.public.dappnode` reaches the main service from the owner's VPN, and is not reachable from outside.
-- [ ] A native amd64 build, and a build with `dappnodesdk`.
+- [x] DMS imports both dashboards as `moav-public-singbox` and `moav-public-xray`, and both targets are up.
+- [x] `deploy.resources.limits` shows up in `docker inspect`.
+- [x] `http://moav.public.dappnode` reaches the main service from inside DappNode's network, and `admin` publishes no port. Not tried over the owner's VPN.
+- [x] A native amd64 build.
+- [ ] A build with `dappnodesdk`, and an install from the IPFS hash it gives.
 
 ## Open points
 
@@ -166,7 +216,7 @@ Marked `TODO(Shayan)` because they need a decision, not more code.
 - **TODO(Shayan): the control plane.** Everything in [CONTROL_PLANE.md](CONTROL_PLANE.md), starting with reuse or rewrite. Nothing else in this package can be finished before it.
 - **TODO(Shayan): UDP egress isolation against the capability ceiling.** sing-box routes a UDP session on its first packet; later packets can name any destination. MoaV closes that with an `iptables` filter in the container, which needs `NET_ADMIN`. The roadmap allows nothing beyond `NET_BIND_SERVICE` in this phase, so the filter is not installed, and MoaV's entrypoint logs a warning and carries on. DECISIONS, section 4, says the package does not ship without egress isolation. The choices are `NET_ADMIN` on `singbox`, no UDP in Phase 2 (drop 8388/udp), or accepting the gap. Xray checks every packet and is not affected.
 - **TODO(Shayan): Reality on 443.** The brief's default, kept here. DappNode's HTTPS package holds 443, and on a node that has it this package's install fails and rolls back. Still open as Q7 in DECISIONS.
-- **TODO(Shayan): Clash API.** "Control APIs on localhost" and MoaV's exporter in its own container do not fit together. See CONTROL_PLANE.md, open decision 4.
+- **TODO(Shayan): Clash API.** "Control APIs on localhost" and MoaV's exporter in its own container do not fit together. See CONTROL_PLANE.md, open decision 4. Until it is decided DMS gets the per-user series and none of the per-protocol traffic; the test node showed that the rest of the path works.
 - **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
 - **TODO(Shayan): GeoIP.** MoaV downloads a country database with a separate updater container. The brief says to fold that into the entrypoints. Not done: it is an unpinned download at start. Country panels show `XX` until it is decided.
 - **TODO(Shayan): service keys.** `admin` and `exporters` are the names in DECISIONS, section 11, and they are generic as bare DNS names (RESEARCH-ANSWERS, Q4). `moav-snowflake` renamed its services for that reason.
