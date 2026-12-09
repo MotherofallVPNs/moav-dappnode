@@ -119,7 +119,7 @@
         "service": "moav-admin"
       },
       "title": "Users to create",
-      "description": "How many users to create at first start. Each one gets its own configuration to hand to one person. The default is 1 and the highest value here is 10.\n\nKeep it small. Everyone you give access to browses from your home IP address.",
+      "description": "How many users to create at first start. Each one gets its own configuration to hand to one person. The default is 1 and the highest value here is 10.\n\nYou can raise it later: after you save and the package restarts, the missing `user01`, `user02`... up to the new number are created. Lowering it removes nobody, and a user you revoked is not made again. You can also add and revoke users one at a time on the admin page.\n\nKeep it small. Everyone you give access to browses from your home IP address.",
       "required": true,
       "pattern": "^([1-9]|10)$",
       "patternErrorMessage": "Enter a whole number from 1 to 10"

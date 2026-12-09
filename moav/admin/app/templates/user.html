@@ -11,6 +11,12 @@
     </div>
     <div class="section-body">
         <p class="hint">Made when you opened this page, from the server's keys and this user's credentials. Nothing is stored. Send it over a channel you would send a password on.</p>
+        <p class="hint">Enabled for this user: {% for p in protocols %}<span class="tag">{{ p.name }}</span>{% endfor %}</p>
+        <p>
+            <button class="btn" data-confirm="Give {{ user.id }} new credentials? Their current bundle stops working and they need the new one." data-method="POST" data-url="/api/users/{{ user.id }}/regenerate" data-go="/users/{{ user.id }}">Regenerate credentials</button>
+            <a class="btn" href="/users/{{ user.id }}/revoke">Revoke</a>
+        </p>
+        <p class="hint" id="form-msg" role="status"></p>
     </div>
 </div>
 

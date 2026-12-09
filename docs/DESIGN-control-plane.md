@@ -110,7 +110,7 @@ The gate that already exists ("idle until a config appears") stays; the watcher 
 | Phase | Delivers | Estimate |
 |---|---|---|
 | 1 | Bootstrap + reconcile + generation watchers in all protocol entrypoints + `data-send` hand-off. A fresh store install comes up relaying, with `INITIAL_USERS` bundles visible in the UI behind the password. | 2 worker days |
-| 2 | Users: create, revoke, list, QR, regenerate; batch operations; last-seen from metrics. | 1 to 2 worker days |
+| 2 | Users: create, revoke, list, QR, regenerate; batch operations; last-seen from metrics. | 1 to 2 worker days. **Done** (0.4.0), see section 7 |
 | 3 | Status page; password rotation; IP vs hostname choice; UPnP/CGNAT warning from `UPNP_AVAILABLE`. | 1 worker day |
 
 Each phase is verified on the test node the same way the protocols were: fresh install, no hand-written config, traffic through each protocol from a bundle the UI produced, egress isolation re-checked.
@@ -120,3 +120,16 @@ Each phase is verified on the test node the same way the protocols were: fresh i
 1. **Reload.** Exit-to-restart is the primary path for sing-box, Xray and telemt. MoaV's own flow calls `sing-box reload` and falls back to a restart; the pinned sing-box has no reload subcommand of its own, so the end state is the same. The watcher tries `reload` only if the binary advertises it.
 2. **Bundles on demand.** No `outputs` volume. Bundles are rendered from `state` into memory when the owner opens or downloads them, so nothing beyond `state` and `configs` sits on disk or needs backing up.
 3. **UI.** Reuse MoaV's admin look (`admin/templates/dashboard.html` styling and layout, fetched by SHA) for new pages: overview and status, users, bundle view with QR, settings. The Docker-proxy status code and the MahsaNet parts are not carried over.
+
+## 7. Phase 2 as built (0.4.0)
+
+Everything in 3.2 is built, with these points settled in the build:
+
+1. **One code path.** Create, revoke and regenerate are actions of the same `moav-reconcile` that runs at start (`moav-reconcile create <name>...`, `revoke <name>`, `regenerate <name>`): the action edits `state/users/` and the same run renders, so a batch is one reconcile and there is no second way to write a config. The API (`POST /api/users`, `DELETE /api/users/<name>`, `POST /api/users/<name>/regenerate`) and the UI both go through it, one change at a time.
+2. **Revoke keeps the record.** The user's directory moves to `state/revoked/<name>-<UTC timestamp>`, which the render does not read, so the credentials are kept for audit (they are in the `state` backup) and used by nothing. Section 3.2 said the bundle is deleted: bundles are not stored (section 6, point 2), so there is none to delete.
+3. **Regenerate** replaces the user's UUID and password, Shadowsocks key, telemt secret and AmneziaWG key pair, and keeps the user's AmneziaWG address. The old bundle stops working everywhere.
+4. **A user's AmneziaWG address** is the next free one after those already in the config being built, so the reconcile adds the users that already have an address first. A new user can never be handed one that is still to be added for someone else.
+5. **`INITIAL_USERS`** is a first-start value that can be raised. `state/admin/initial-users` holds the highest value applied; a start with a higher value creates the missing `user01`, `user02`... up to it, and never deletes on a lower one. A user the owner revoked is not made again. A state from before the file existed counts as having applied the highest `userNN` it holds.
+6. **Changes need a header.** The browser keeps the Basic credentials for the address and sends them on a request a page on another website makes, so a change (anything but GET) must carry `X-Moav-Admin: 1` and is refused if the browser says it came from another site. A cross-site page cannot add the header without a CORS preflight, which the service never answers.
+7. **Last seen** comes from the exporters the package already scrapes, and is held in memory only. The exporters do not report a time: AmneziaWG gives each peer's latest handshake (exact); sing-box and Xray give a connection count and an "active in the last five minutes" flag, so moav-admin looks every half minute and notes when a count goes up; telemt's exporter reports totals and nothing per user. After a restart of `moav-admin` a user who has connected before shows "earlier" until they connect again.
+
