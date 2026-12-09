@@ -9,7 +9,7 @@
         "service": "moav-admin"
       },
       "title": "Reality",
-      "description": "VLESS with Reality on port 443/tcp. It looks like an ordinary TLS connection to another website, and needs no domain of your own.\n\nIf your DappNode runs the HTTPS package, port 443 is already in use and this package cannot be installed next to it as it stands.",
+      "description": "VLESS with Reality on port 4443/tcp. It looks like an ordinary TLS connection to another website, and needs no domain of your own.\n\n443 would blend in best with ordinary HTTPS, but DappNode's HTTPS package holds 443, so the default is 4443. The port can change in a later release, once the control plane can carry it into client configs.",
       "required": true,
       "enum": ["true", "false"]
     },

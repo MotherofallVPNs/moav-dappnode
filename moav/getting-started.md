@@ -41,7 +41,7 @@ This first release needs no domain name and no TLS certificate.
 
 ## Ports
 
-- **443/tcp**: Reality, on the `moav-singbox` service
+- **4443/tcp**: Reality, on the `moav-singbox` service
 - **8388/tcp and 8388/udp**: Shadowsocks-2022, on `moav-singbox`
 - **8389/tcp**: Snell, on `moav-singbox`
 - **2096/tcp**: XHTTP, on the `moav-xray` service
@@ -50,7 +50,7 @@ This first release needs no domain name and no TLS certificate.
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
 - **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `moav-awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
-- **Port 443 is also used by DappNode's HTTPS package.** If that package is installed, this one fails to install and DappNode rolls the install back.
+- **Reality is on 4443, not 443.** Port 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds it, and a package that asks for 443 next to it fails to install. So the default is 4443. The port can change in a later release, once the control plane can carry it into the client configs.
 
 ## Admin page
 

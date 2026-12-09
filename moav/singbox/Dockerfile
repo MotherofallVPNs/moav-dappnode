@@ -128,6 +128,6 @@ USER 2000:2000
 
 # The ports listed in docker-compose.yml, and 9102 for the exporter, which is
 # reached over DappNode's network only and is not published on the host.
-EXPOSE 443/tcp 8388/tcp 8388/udp 8389/tcp 9102/tcp
+EXPOSE 4443/tcp 8388/tcp 8388/udp 8389/tcp 9102/tcp
 
 ENTRYPOINT ["/dappnode-entrypoint.sh"]
