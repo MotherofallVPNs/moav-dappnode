@@ -1,0 +1,17 @@
+[
+  {
+    "labels": {
+      "job": "snowflake-proxy",
+      "package": "moav-snowflake.public.dappnode.eth",
+      "__metrics_path__": "/internal/metrics"
+    },
+    "targets": ["snowflake-proxy.moav-snowflake.public.dappnode:9998"]
+  },
+  {
+    "labels": {
+      "job": "snowflake-cumulative",
+      "package": "moav-snowflake.public.dappnode.eth"
+    },
+    "targets": ["snowflake-exporter.moav-snowflake.public.dappnode:9105"]
+  }
+]
