@@ -150,7 +150,7 @@ Two things are easy to get wrong:
 
 The package is listed under "My custom packages" (`dappnode.dnp.isDev`). Running the script again replaces the containers and keeps the volumes. The development path does not show the disclaimer and does not check a signature, so neither is tested by it.
 
-`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. Not run yet.
+`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. `dappnodesdk` 0.3.56 was run in its test mode, on a copy of the package: `build --skip_save --skip_upload` passes its validation, builds the four images and assembles a release directory with every release file. The upload, and an install from the hash it gives, have not been run.
 
 ## Checked so far
 
@@ -185,7 +185,7 @@ DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public
 - The series that come from the Clash API (`singbox_protocol_connections`, `singbox_protocol_bytes_up` and `_down`, `singbox_active_connections`, `singbox_version_info`) are empty: the hand-written config has no Clash API, because how the exporter reaches it is not decided ([CONTROL_PLANE.md](CONTROL_PLANE.md), open decision 4). As an experiment the Clash API was switched on with no secret on the package network: the exporter in its own container reached it and the series filled, labelled `protocol="vless/vless-reality-in"`. It was switched off again.
 - A `docker restart` of `singbox` used to leave the log unscrubbed (see "Added for DappNode"). With `/tmp` emptied at start, scrubbing is on after every restart and the file on the `logs` volume holds no destination.
 
-Not exercised: Snell, Shadowsocks-2022 and XHTTP on the node; UDP; a build with `dappnodesdk`; the moav-client dashboard.
+Not exercised: Snell, Shadowsocks-2022 and XHTTP on the node; UDP; an upload with `dappnodesdk` and an install from its hash; the moav-client dashboard.
 
 Two observations about MoaV, not this package:
 
@@ -207,7 +207,8 @@ Two observations about MoaV, not this package:
 - [x] `deploy.resources.limits` shows up in `docker inspect`.
 - [x] `http://moav.public.dappnode` reaches the main service from inside DappNode's network, and `admin` publishes no port. Not tried over the owner's VPN.
 - [x] A native amd64 build.
-- [ ] A build with `dappnodesdk`, and an install from the IPFS hash it gives.
+- [x] A build with `dappnodesdk`, in its test mode (no save, no upload).
+- [ ] An upload with `dappnodesdk`, and an install from the IPFS hash it gives.
 
 ## Open points
 
