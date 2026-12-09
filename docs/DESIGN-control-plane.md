@@ -1,0 +1,122 @@
+# Design: the `moav` control plane on DappNode
+
+**Status: proposal, 2026-12-09. Not built. Supersedes the open decisions in [../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) once approved.**
+
+The control plane is the part of the `moav` package that creates the server's keys, creates and revokes users, renders the server configs, hands each user a client bundle, and tells the running protocol services about a change. Today none of that exists in the package: the configs on the test node were written by hand. This is the design to build it.
+
+## 1. What DappNode allows, and what that forces
+
+| DappNode fact (source: [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md), [brief.md](brief.md)) | Consequence |
+|---|---|
+| No bind mounts, no Docker socket, no `docker exec` from a package | The control plane runs **inside** a package container and talks to the other services only through shared named volumes. Nothing can "restart sing-box" from outside. |
+| Every package can read every other package's environment (`/env/<dnpName>`) | **No secret ever goes through the setup wizard or an env var.** Wizard fields are non-secret toggles only. |
+| `POST http://my.dappnode/data-send?key=&data=` lets a package put up to 20 strings of 700 chars on its own page in the admin UI, visible to the node admin only | The way to hand the owner the admin password and the admin URL. Used today by the tailscale, obol, ssv and stakewise packages. |
+| Global envs `PUBLIC_IP`, `HOSTNAME`, `UPNP_AVAILABLE` are injected on request (`globalEnvs` in the manifest) | The public endpoint for client bundles comes from DappNode, not from an external lookup. |
+| A package cannot learn its own remapped host port | Ports are fixed constants in this release (Reality 4443, Shadowsocks 8388, Snell 8389, XHTTP 2096, AmneziaWG 51821, MTProxy 993, wstunnel 8080). A later release can pair a wizard `portMapping` with an env field the control plane reads. |
+| The admin UI is reachable on the node's internal networks (VPN, Wi-Fi, LAN) and by **every other package** | The UI needs real authentication from the first request. A "first visitor sets the password" flow (Nextcloud's pattern on DappNode) is rejected: another package could claim it first. |
+| `backup` in the manifest saves named volumes | `state` (keys, users) and `configs` are backed up; a restore must come back as the same server with the same users. |
+
+## 2. Shape
+
+One new piece of software, in the existing `moav-admin` service, and one small addition to each protocol service's entrypoint.
+
+```
+                 setup wizard (non-secret toggles)        DappNode admin UI
+                          │                                      ▲
+                          ▼                                      │ data-send: admin URL + password
+ ┌──────────────────────────────────────────────────────────────────────┐
+ │ moav-admin  (uid 2000, no caps, port 80 internal only)               │
+ │  • web UI + HTTP API (Python, FastAPI, as MoaV's admin)              │
+ │  • bootstrap: keys → state/, render → configs/, users → bundles      │
+ │  • MoaV's render + bundle libraries, fetched by SHA, run in-process  │
+ │  • status: probes exporters and ports, reads the awg state file      │
+ └───────┬───────────────────────┬───────────────────────┬──────────────┘
+         │ state (rw, 0700)      │ configs (rw)          │ outputs (rw)
+         ▼                       ▼                       ▼
+   keys, users/<id>/      sing-box/config.json      bundles/<user>/…
+   credentials.env,       xray/config.json          (regenerable; not in backup)
+   admin password hash    amneziawg/awg0.conf
+                          telemt/config.toml
+                          wstunnel/…
+                          .generation  ◄── bumped after every render
+                                 │ (ro)
+         ┌───────────────────────┼─────────────────────────────┐
+         ▼                       ▼                             ▼
+   moav-singbox            moav-xray / moav-telemt          moav-awg
+   watches .generation     watch .generation                watches .generation
+   → sing-box reload,      → exit; `restart: unless-stopped` → `awg syncconf`
+     else exit-to-restart    brings them back on the new copy  (no tunnel drop)
+```
+
+**Why this shape.** It keeps MoaV's unmodified protocol entrypoints and our thin pin-and-run layer exactly as they are; the only new thing in each protocol container is a watcher on one file. The brains live in one container that owns the keys. No service needs Docker, root, or network access to another's control API.
+
+## 3. The pieces
+
+### 3.1 Bootstrap (first start, idempotent)
+
+On every start `moav-admin` runs the same reconcile:
+
+1. **Server identity.** If `state/server/` is empty, generate: Reality X25519 keypair and short ids, Shadowsocks-2022 server PSK, Snell PSK, AmneziaWG server keypair plus obfuscation parameters (`Jc Jmin Jmax S1 S2 H1..H4`), MTProxy base secret, wstunnel path secret, and the admin password. All from `openssl` and `/dev/urandom`, the way MoaV's `scripts/lib/keys.sh` already does without a container (X25519 keys are byte-identical to `wg genkey`/`sing-box generate reality-keypair`). Existing state always wins, so a restored backup is the same server.
+2. **Users.** If no user exists, create `INITIAL_USERS` of them (wizard value, 1 to 10).
+3. **Render.** From state and the wizard toggles, render every enabled protocol's server config into `configs/`, write to a temp name, rename. A protocol that is switched off gets its config removed; its container goes back to idling on the existing gate.
+4. **Bundles.** Render each user's client bundle into `outputs/bundles/<user>/` with MoaV's `generate-user.sh` and `lib/moav-bundle.sh` (both already Docker-free): the `moav://` URL, the per-protocol files (`vless://`, `ss://`, AmneziaWG `.conf` plain and over wstunnel, the Telegram proxy link) and the README. Host is `PUBLIC_IP` by default, `HOSTNAME` (DappNode's dyndns name) if the owner picks it in the UI.
+5. **Generation.** Write `configs/.generation` with a new value.
+6. **Hand-off.** `data-send` two keys to DAPPMANAGER: `admin-url` (`http://moav.public.dappnode`) and, only on the start that created it, `admin-password`. The password is stored hashed in `state`; it can be rotated from the UI, and recovered by deleting `state/admin/password.hash` from the package's File Manager tab, which makes the next start mint and send a new one.
+
+### 3.2 Users
+
+The UI and the API offer: create one or several users, revoke a user (removed from every config, bundle deleted, generation bumped), list users with last-seen from the exporters' metrics, download or show a bundle (QR for the `moav://` URL and the Telegram link), regenerate all bundles (after a host change). Every mutation is a reconcile run of 3.1 steps 3 to 5, so there is one code path and it is idempotent, the lesson MoaV learned the hard way (`singbox_add_user` and friends are written as independent idempotent inserts for exactly this reason).
+
+What is reused from MoaV, by SHA, unchanged: `scripts/lib/keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`, `scripts/generate-user.sh`, and the config templates. What is **not** reused: `bootstrap.sh` (1,175 lines, host paths, `docker compose` throughout) and `user-add.sh` / `user-revoke.sh` (same); their logic is small once the Docker and host parts are gone, and is rewritten as the reconcile above.
+
+### 3.3 Reload without Docker
+
+Each protocol entrypoint gains a background watcher on `/configs/.generation` (poll every 5 s; inotify is not needed). On change:
+
+- `moav-singbox`: try `sing-box reload`; if the running sing-box does not support it, exit cleanly. Docker's `restart: unless-stopped` restarts the container, and the existing entrypoint pins and runs the new config.
+- `moav-xray`, `moav-telemt`: exit cleanly, same restart path. Open connections drop for a few seconds; user operations are batched so one change is one restart.
+- `moav-awg`: `awg syncconf awg0 <(awg-quick strip …)` on the pinned copy: peers are added and removed with no tunnel drop. That is MoaV's own hot path.
+- `moav-wstunnel`: exit-to-restart only when the path secret changes (rare).
+
+The gate that already exists ("idle until a config appears") stays; the watcher only adds "and act when it changes".
+
+### 3.4 Status without Docker
+
+`moav-admin` shows per protocol: configured (config present), listening (TCP connect to the service's port from inside the package network), serving (the exporter's series: `moav-singbox:9102`, `moav-exporters:9103` and `:9587`, telemt's), and for AmneziaWG the peer list with last handshake from the filtered state file on `awgmetrics` (mounted read-only). No Docker, no guessing.
+
+### 3.5 Authentication and exposure
+
+- UI on port 80 of `moav-admin`, never host-mapped, never in `exposable`. Reachable from the owner's VPN/Wi-Fi/LAN only, like every DappNode package UI.
+- HTTP Basic or a session cookie over that password; login rate-limited; bundles and the API need auth for every request. Other packages on the network can reach the port, which is why auth is mandatory from the first request.
+- Secrets never in env, logs or metrics. `state` is `0700`, uid 2000. The Reality private key leaves `state` only into the pinned config copies, as today.
+
+### 3.6 Wizard fields (all non-secret, all on `moav-admin`)
+
+`ENABLE_REALITY`, `ENABLE_SS`, `ENABLE_SNELL`, `ENABLE_XHTTP`, `ENABLE_AMNEZIAWG`, `ENABLE_TELEMT`, `ENABLE_WSTUNNEL`, `REALITY_TARGET`, `TELEMT_TLS_DOMAIN`, `INITIAL_USERS`. A change to a toggle after install is applied on the next start of `moav-admin` (DappNode restarts the service when its env changes).
+
+### 3.7 Backup and restore
+
+`state` and `configs` (already in the manifest). `outputs` is not: bundles are regenerated from state. A restored package comes up with the same keys, users and configs; the first start after a restore re-sends `admin-url` only.
+
+## 4. Precedents on DappNode
+
+- **Nextcloud**: first-visit setup wizard for the admin account. Simple, but on the shared package network another package could claim it first; not adopted.
+- **tailscale, obol, ssv, stakewise, anchor, ethical-metrics**: use `data-send` to surface node-specific information on the package page. Adopted for the admin URL and password.
+- **web3signer**: a "brain" service with its own data volume and UI manages keystores inside the package. Same shape as `moav-admin` here.
+- **DappNode's WireGuard package**: peers come from an env list and the API serves client configs to the network without auth. The env part does not fit (users are created at runtime, not at install) and the open API is the opposite of what we want; see the note sent to DappNode.
+
+## 5. Phases and effort
+
+| Phase | Delivers | Estimate |
+|---|---|---|
+| 1 | Bootstrap + reconcile + generation watchers in all protocol entrypoints + `data-send` hand-off. A fresh store install comes up relaying, with `INITIAL_USERS` bundles visible in the UI behind the password. | 2 worker days |
+| 2 | Users: create, revoke, list, QR, regenerate; batch operations; last-seen from metrics. | 1 to 2 worker days |
+| 3 | Status page; password rotation; IP vs hostname choice; UPnP/CGNAT warning from `UPNP_AVAILABLE`. | 1 worker day |
+
+Each phase is verified on the test node the same way the protocols were: fresh install, no hand-written config, traffic through each protocol from a bundle the UI produced, egress isolation re-checked.
+
+## 6. Open points to settle before phase 1
+
+1. `sing-box reload`: confirm it applies inbound user changes in the pinned sing-box version; otherwise exit-to-restart is the path (works today).
+2. Whether `outputs` should be a volume at all, or bundles rendered on demand into memory and served once. On-demand is simpler and leaves nothing extra on disk; the UI would regenerate on each view. Lean: on demand.
+3. UI stack: reuse MoaV's FastAPI admin templates (same look as the MoaV dashboard) or a smaller plain page. Lean: reuse the templates, drop the Docker-proxy and MahsaNet parts.
