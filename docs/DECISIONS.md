@@ -145,4 +145,4 @@ With DappNode ([ROADMAP.md](ROADMAP.md), phase 4):
 With Shayan, from the brief (G.3). None of them block Phase 1.
 
 - Q2: target operator (diaspora home users or the wider DappNode community), which sets default user counts.
-- Q4: client bundles carry the node's dyndns hostname, the raw IP, or both.
+- Q4: decided in practice by the control plane (0.5.0): bundles carry the raw IP by default, and the owner can switch to the node's dyndns host name in the admin page; handed-out bundles keep the host they were made with.
