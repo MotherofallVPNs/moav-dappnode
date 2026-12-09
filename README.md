@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/moav-logo.png" alt="MoaV" width="140">
+<img src="docs/assets/moav-dappnode.png" alt="MoaV on DappNode" width="340">
 
 # moav-dappnode
 
