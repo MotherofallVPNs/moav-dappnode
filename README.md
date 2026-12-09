@@ -103,7 +103,7 @@ Open, in order of weight:
 
 - **Control plane for `moav`.** Keys, users, client bundles, and applying a changed config without Docker access. Not designed yet; requirements and open decisions are in [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md). Until it exists, `moav` is a preview with manual setup.
 - **Publishing.** Registry name (`public.dappnode.eth` proposed), signing key, and the DAppStore listing, with DappNode. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
-- **UDP egress isolation through sing-box** needs a capability the `singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
+- **UDP egress isolation through sing-box** needs a capability the `moav-singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
 - **Reality on 443** conflicts with DappNode's HTTPS package on nodes that run it.
 
 Phases and what each one delivers: [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -142,7 +142,7 @@ python3 -I moav-snowflake/scripts/validate.py
 python3 -I moav-conduit/scripts/validate.py
 ```
 
-Conventions the validators enforce: every upstream artifact pinned by tag and SHA-256; host port equals container port; no bind mounts, no `container_name`, no `${VAR}` interpolation; capabilities dropped, with `NET_ADMIN` on the `awg` service alone; exporters as cumulative in-container counters. To bump an upstream, change the version in the compose and the manifest, then the checksums in the Dockerfile; the validator checks that they agree.
+Conventions the validators enforce: every upstream artifact pinned by tag and SHA-256; host port equals container port; no bind mounts, no `container_name`, no `${VAR}` interpolation; capabilities dropped, with `NET_ADMIN` on the `moav-awg` service alone; exporters as cumulative in-container counters. To bump an upstream, change the version in the compose and the manifest, then the checksums in the Dockerfile; the validator checks that they agree.
 
 The release path is `dappnodesdk build`, which uploads to IPFS. It has been run in test mode only; see [docs/INSTALL.md](docs/INSTALL.md), "The release path".
 

@@ -7,7 +7,7 @@
 #      exporter, by release tag and SHA-256
 #   3. the two small DappNode scripts in this directory
 #
-# The exporter lives here, not in the `exporters` container, because it polls
+# The exporter lives here, not in the `moav-exporters` container, because it polls
 # sing-box's Clash API, and that API only listens on 127.0.0.1 of this
 # container. See ../README.md, "Metrics".
 #
@@ -109,7 +109,7 @@ RUN grep -q '^RAW_LOG="/tmp/sing-box-raw.fifo"$' /entrypoint.sh && \
 # A new named volume takes the ownership of the directory it is mounted on, in
 # whichever container Docker creates first. So every image that mounts a shared
 # volume carries the same owner on that directory: `configs` (read-only here)
-# stays writable for the admin service. `logs` is this container's alone: uid
+# stays writable for the moav-admin service. `logs` is this container's alone: uid
 # 2000 writes the scrubbed log and the exporter reads it.
 RUN mkdir -p /configs /var/log/sing-box && \
     chown 2000:2000 /configs /var/log/sing-box

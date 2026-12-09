@@ -24,7 +24,7 @@ COPY --chmod=644 stub.html /app/www/index.html
 
 # A new named volume takes the ownership of the directory it is mounted on.
 # `state` will hold keys and users, so it is private to uid 2000. `configs` is
-# read by the singbox and xray containers under the same uid.
+# read by the moav-singbox and moav-xray containers under the same uid.
 RUN mkdir -p /state /configs && \
     chown 2000:2000 /state /configs && \
     chmod 700 /state && chmod 755 /configs

@@ -8,15 +8,15 @@ What the `moav` package serves, and how a client connects to it.
 
 | Protocol | What it is | Port | Service | Client config | Checked on the test node |
 |---|---|---|---|---|---|
-| [Reality](https://moav.sh/docs/protocols/#reality-vless) | VLESS that looks like a TLS connection to another website | 443/tcp | `singbox` | a `vless://` link | yes |
-| [Shadowsocks-2022](https://moav.sh/docs/protocols/#shadowsocks-2022) | Shadowsocks with per-user keys (`2022-blake3-aes-128-gcm`) | 8388/tcp, 8388/udp | `singbox` | an `ss://` link | yes, over TCP. UDP was not exercised |
-| [XHTTP](https://moav.sh/docs/protocols/#xhttp-vlessxhttpreality) | VLESS over XHTTP with Reality, served by Xray | 2096/tcp | `xray` | a `vless://` link | yes |
-| [AmneziaWG](https://moav.sh/docs/protocols/#amneziawg) | WireGuard with its handshake and headers obfuscated | 51821/udp | `awg` | a `.conf` file | yes |
-| [Snell](https://moav.sh/docs/protocols/#snell) | Snell v5, one key shared by all users | 8389/tcp | `singbox` | a Surge or Clash proxy entry | **no**. The port and the toggle exist; it was not exercised on the node |
+| [Reality](https://moav.sh/docs/protocols/#reality-vless) | VLESS that looks like a TLS connection to another website | 443/tcp | `moav-singbox` | a `vless://` link | yes |
+| [Shadowsocks-2022](https://moav.sh/docs/protocols/#shadowsocks-2022) | Shadowsocks with per-user keys (`2022-blake3-aes-128-gcm`) | 8388/tcp, 8388/udp | `moav-singbox` | an `ss://` link | yes, over TCP. UDP was not exercised |
+| [XHTTP](https://moav.sh/docs/protocols/#xhttp-vlessxhttpreality) | VLESS over XHTTP with Reality, served by Xray | 2096/tcp | `moav-xray` | a `vless://` link | yes |
+| [AmneziaWG](https://moav.sh/docs/protocols/#amneziawg) | WireGuard with its handshake and headers obfuscated | 51821/udp | `moav-awg` | a `.conf` file | yes |
+| [Snell](https://moav.sh/docs/protocols/#snell) | Snell v5, one key shared by all users | 8389/tcp | `moav-singbox` | a Surge or Clash proxy entry | **no**. The port and the toggle exist; it was not exercised on the node |
 
 Notes that are specific to this package:
 
-- **AmneziaWG is the only tunnel, and it is not WireGuard.** The package runs no plain WireGuard, so a stock WireGuard client cannot connect: the client must speak AmneziaWG and carry the same obfuscation parameters as the server (`Jc`, `Jmin`, `Jmax`, `S1` to `S4`, `H1` to `H4`). It runs inside the core package as the `awg` service, in userspace, on 51821/udp. DappNode's own WireGuard, on 51820/udp, is a different thing and stays the owner's private way into the node.
+- **AmneziaWG is the only tunnel, and it is not WireGuard.** The package runs no plain WireGuard, so a stock WireGuard client cannot connect: the client must speak AmneziaWG and carry the same obfuscation parameters as the server (`Jc`, `Jmin`, `Jmax`, `S1` to `S4`, `H1` to `H4`). It runs inside the core package as the `moav-awg` service, in userspace, on 51821/udp. DappNode's own WireGuard, on 51820/udp, is a different thing and stays the owner's private way into the node.
 - **Reality and XHTTP share one identity.** MoaV reuses the Reality key pair, the short id and the user for XHTTP.
 - **Clients connect to the node's public address.** There is no domain and no CDN in front of it. If the address changes, the configs that carry it stop working.
 - **Host ports are fixed.** A client config carries the port in the table. Do not remap it in the package's Network tab.
@@ -58,5 +58,5 @@ App by app, for phones and desktops: the [Client Setup Guide](https://moav.sh/do
 
 - **Is the service running a config?** With no config on the `configs` volume the service idles and its port is closed. The service's log says so.
 - **Is the port reachable from outside?** The node needs a public IP address and the ports forwarded, by UPnP or by hand ([INSTALL.md, "Ports"](INSTALL.md#ports)). Behind carrier-grade NAT nothing can connect.
-- **AmneziaWG connects and nothing loads.** The client and the server must carry the same obfuscation parameters ([AmneziaWG](https://moav.sh/docs/protocols/#amneziawg)). Also look at the `awg` service's log: it warns at start when the host does not forward packets (`ip_forward`), and then clients connect and nothing is relayed.
+- **AmneziaWG connects and nothing loads.** The client and the server must carry the same obfuscation parameters ([AmneziaWG](https://moav.sh/docs/protocols/#amneziawg)). Also look at the `moav-awg` service's log: it warns at start when the host does not forward packets (`ip_forward`), and then clients connect and nothing is relayed.
 - General client-side problems: [Troubleshooting](https://moav.sh/docs/TROUBLESHOOTING/) on moav.sh.

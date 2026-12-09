@@ -1,12 +1,12 @@
 # moav exporters: MoaV's Xray exporter on :9103 and its AmneziaWG exporter on
 # :9587, both unmodified.
 #
-# Each reads what its protocol container publishes on a volume: `xray` the
-# stats snapshots and the access log on `metrics`, `awg` the interface state
+# Each reads what its protocol container publishes on a volume: `moav-xray` the
+# stats snapshots and the access log on `metrics`, `moav-awg` the interface state
 # and the peer names on `awgmetrics`. So this container needs neither the
 # Docker socket, nor Xray's API, nor the AmneziaWG interface. The sing-box
 # exporter is not here: it needs sing-box's Clash API, which stays on
-# localhost, so it runs inside the `singbox` container.
+# localhost, so it runs inside the `moav-singbox` container.
 #
 # Stdlib only. MoaV installs `maxminddb` for country lookups; it is left out
 # here because this phase ships no GeoIP database, and MoaV's geoip.py reports
@@ -46,9 +46,9 @@ RUN grep -q '"AWG_STATE_FILE", "/var/lib/moav-metrics/awg-show.txt")' /app/amnez
 # Both volumes are mounted read-only here, but whichever container Docker
 # creates first decides who owns a new named volume. Each directory carries the
 # owner its writer needs, so the result is the same either way: uid 2000 for
-# `metrics` (the xray image), root for `awgmetrics` (the awg image).
+# `metrics` (the moav-xray image), root for `awgmetrics` (the moav-awg image).
 # `awgmetrics` is mounted on /etc/amneziawg, where MoaV's exporter looks for
-# the peer names; what `awg` puts there is not the AmneziaWG config.
+# the peer names; what `moav-awg` puts there is not the AmneziaWG config.
 RUN mkdir -p /var/lib/moav-metrics /etc/amneziawg && \
     chown 2000:2000 /var/lib/moav-metrics
 
