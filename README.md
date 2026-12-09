@@ -1,10 +1,16 @@
 <div align="center">
 
+<img src="docs/assets/moav-logo.png" alt="MoaV" width="140">
+
 # moav-dappnode
 
 **MoaV on DappNode: a censorship-circumvention server and two bandwidth-donation relays, as DappNode packages.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![MoaV server](https://img.shields.io/badge/server-MoaV-ef4444.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/MoaV) [![Telegram](https://img.shields.io/badge/Telegram-motherofallvpns-2CA5E0.svg?logo=telegram)](https://t.me/motherofallvpns) [![X](https://img.shields.io/badge/X-@motherofallvpns-000000.svg?logo=x)](https://x.com/motherofallvpns)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![Packages](https://img.shields.io/badge/packages-moav%20%C2%B7%20snowflake%20%C2%B7%20conduit-8b5cf6.svg)](#the-packages)
+
+[![MoaV server](https://img.shields.io/badge/server-MoaV-ef4444.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/MoaV) [![MoaV docs](https://img.shields.io/badge/docs-moav.sh-06b6d4.svg?logo=readthedocs&logoColor=white)](https://moav.sh/docs) [![moav-client](https://img.shields.io/badge/client-moav--client-16a34a.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/moav-client) [![MoaV Deploy app](https://img.shields.io/badge/app-MoaV%20Deploy-f59e0b.svg?logo=flutter&logoColor=white)](https://github.com/MotherofallVPNs/moav-deploy-app)
+
+[![Telegram](https://img.shields.io/badge/Telegram-motherofallvpns-2CA5E0.svg?logo=telegram)](https://t.me/motherofallvpns) [![X](https://img.shields.io/badge/X-@motherofallvpns-000000.svg?logo=x)](https://x.com/motherofallvpns)
 
 Built and maintained by the **[MoaV](https://github.com/MotherofallVPNs)** community.
 
@@ -28,7 +34,7 @@ Nothing of MoaV is copied here. Each image fetches MoaV's own entrypoints and ex
 
 ## Table of Contents
 
-**Links** &nbsp;·&nbsp; [MoaV server](https://github.com/MotherofallVPNs/MoaV) &nbsp;·&nbsp; [moav-client](https://github.com/MotherofallVPNs/moav-client) &nbsp;·&nbsp; [MoaV docs](https://moav.sh/docs) &nbsp;·&nbsp; [Telegram](https://t.me/motherofallvpns)
+**Links** &nbsp;·&nbsp; [MoaV server](https://github.com/MotherofallVPNs/MoaV) &nbsp;·&nbsp; [MoaV docs](https://moav.sh/docs) &nbsp;·&nbsp; [moav-client](https://github.com/MotherofallVPNs/moav-client) &nbsp;·&nbsp; [MoaV Deploy app](https://github.com/MotherofallVPNs/moav-deploy-app) &nbsp;·&nbsp; [Telegram](https://t.me/motherofallvpns)
 
 **Get started** &nbsp;·&nbsp; [The packages](#the-packages) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Connect](#connect) &nbsp;·&nbsp; [Monitoring](#monitoring)
 

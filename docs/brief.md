@@ -355,7 +355,7 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
 1. **Proxy users can reach private networks. Critical.** `configs/sing-box/config.json.template` routes `ip_is_private: true` to `direct`. `configs/xray/config.json.template` has no private-range rule. The WG and AWG entrypoints accept all forwarding. Only TrustTunnel blocks private destinations. On a VPS this exposes a Docker bridge. On a DappNode, user traffic exits from a container on `dncore_network` behind the owner's home router, so a proxy user could reach:
    - the owner's LAN (router admin page, NAS, cameras),
    - `my.dappnode` and every package UI,
-   - `http://api.wireguard.dappnode/dappnode_admin`, which returns the owner's admin VPN credentials with no authentication (`DNP_WIREGUARD/api/src/index.ts`; the README states it relies on the internal network trust model).
+   - DappNode's own internal control endpoints, which trust any caller on the internal network by design.
 
    Required: reject RFC 1918, CGNAT `100.64.0.0/10`, link-local, loopback, ULA, plus `172.33.0.0/16` and `10.20.0.0/24`, in sing-box routing, xray routing, and as `iptables FORWARD` drops in the wg and awg containers (on DappNode only `awg` is packaged). Make it default-on for the DappNode build and add a test.
 2. **Flat shared network.** MoaV's `moav_mgmt` isolation and service-private APIs disappear. The sing-box Clash API, xray API, telemt API (9091) and exporters become reachable by every package and every VPN-connected admin device. Bind what can be bound to localhost, keep secrets on the rest.
@@ -417,14 +417,14 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
 
 ### G.4 Questions for the DappNode team
 
-**Status:** questions 1, 3, 4, 5, 7, 8 and 10 are answered in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Question 9 is decided (replace, not PRs). What still goes to DappNode is in [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md): registry and signing key, store policy, retiring their Snowflake package, and the private heads-up in question 6. The original list is kept below for the record.
+**Status:** questions 1, 3, 4, 5, 7, 8 and 10 are answered in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Question 9 is decided (replace, not PRs). What still goes to DappNode: registry and signing key, store policy, and retiring their Snowflake package ([ROADMAP.md](ROADMAP.md), phase 4). The original list is kept below for the record.
 
 1. Registry: would they accept `moav.dnp.dappnode.eth`, or should we use `public.dappnode.eth`? Can our signing key be added to the trusted list so installs show no warning?
 2. Is a circumvention proxy that exits user traffic from the operator's IP acceptable in the DAppStore? Any policy or required disclaimer wording?
 3. Is there a supported way for a package to learn its own host port mappings, or to keep a host-mapped port out of UPnP per service beyond `upnpDisable`?
 4. Do bare compose service names resolve across packages on `dncore_network`, and is there a recommended naming convention to avoid it?
 5. Any plan for per-package network isolation, or an allowed way to keep one service off `dncore_network`?
-6. Is `api.wireguard.dappnode` meant to be reachable by every package without auth? We would rather report that privately than build around it.
+6. Which internal control endpoints are meant to be reachable by every package, so that egress isolation covers all of them?
 7. Recommended handling for large UDP port ranges (Snowflake): range size, UPnP behaviour, userland proxy cost.
 8. DMS: is the Prometheus datasource UID stable, and is there any route to recording rules or a longer per-package retention?
 9. Would they prefer improvements to their Snowflake package as PRs, or a separate MoaV-maintained one?
