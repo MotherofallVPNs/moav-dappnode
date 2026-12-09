@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Offline checks for the moav-snowflake package.
+
+Mirrors the DappNode rules this package depends on (docs/RESEARCH-ANSWERS.md)
+plus the decisions in docs/DECISIONS.md, so a mistake is caught before a build.
+It does not replace DAPPMANAGER's own validation on a node.
+
+Needs PyYAML. Run from anywhere:  moav-snowflake/scripts/validate.py
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+PKG = Path(__file__).resolve().parent.parent
+
+# docs/DECISIONS.md, section 7.
+REPLACED_PACKAGE = "snowflake.public.dappnode.eth"
+PORT_MIN, PORT_MAX = 28000, 28063
+DEFAULT_CAPACITY, MAX_CAPACITY = 20, 32
+# docs/DECISIONS.md, section 6.
+DMS_DATASOURCE_UID = "PBFA97CFB590B2093"
+
+# DNP_DAPPMANAGER packages/types/src/compose.ts (dockerComposeSafeKeys).
+SAFE_SERVICE_KEYS = {
+    "cap_add", "cap_drop", "command", "depends_on", "devices", "entrypoint",
+    "environment", "expose", "extra_hosts", "healthcheck", "labels", "logging",
+    "network_mode", "networks", "ports", "privileged", "restart",
+    "stop_grace_period", "stop_signal", "user", "volumes", "working_dir",
+    "security_opt", "image", "build", "pid", "container_name", "dns", "ulimits",
+    "deploy", "shm_size",
+}
+# DNP_DAPPMANAGER packages/schemas/src/schemas/manifest.schema.json.
+MANIFEST_KEYS = {
+    "architectures", "author", "backup", "bugs", "categories", "chain",
+    "changelog", "contributors", "dependencies", "description", "disclaimer",
+    "dockerTimeout", "exposable", "globalEnvs", "keywords", "license", "links",
+    "mainService", "name", "optionalDependencies", "repository", "requirements",
+    "restartCommand", "restartLaunchCommand", "runOrder", "shortDescription",
+    "style", "type", "updateAlerts", "upnpDisable", "upstream", "version",
+    "warnings",
+}
+# DNP_DAPPMANAGER packages/types/src/releaseFiles.ts: (regex, max bytes, required).
+# Only the package root is scanned, and a misnamed file is silently left out.
+RELEASE_FILES = {
+    "manifest": (r"dappnode_package.*\.(json|yaml|yml)$", 100e3, True),
+    "compose": (r"compose.*\.yml$", 10e3, True),
+    "avatar": (r"avatar.*\.png$", 100e3, True),
+    "setupWizard": (r"setup-wizard\..*(json|yaml|yml)$", 100e3, True),
+    "gettingStarted": (r"(?i)getting.*started\.md$", 100e3, True),
+    "prometheusTargets": (r".*prometheus-targets.(json|yaml|yml)$", 10e3, True),
+    "grafanaDashboards": (r".*grafana-dashboard.json$", 10e6, True),
+}
+
+errors = []
+
+
+def check(ok, message):
+    if not ok:
+        errors.append(message)
+
+
+def short_name(dnp_name):
+    for suffix in (".dnp.dappnode.eth", ".dappnode.eth", ".eth"):
+        if dnp_name.endswith(suffix):
+            return dnp_name[: -len(suffix)]
+    return dnp_name
+
+
+def release_files():
+    found = {}
+    names = sorted(p.name for p in PKG.iterdir() if p.is_file())
+    for file_id, (regex, max_size, required) in RELEASE_FILES.items():
+        matches = [n for n in names if re.search(regex, n)]
+        check(matches or not required, f"no {file_id} file in the package root")
+        check(len(matches) <= 1, f"more than one {file_id} file: {matches}")
+        for name in matches:
+            size = (PKG / name).stat().st_size
+            check(size <= max_size, f"{name} is {size} bytes, over the {int(max_size)} byte limit")
+        if matches:
+            found[file_id] = PKG / matches[0]
+    return found
+
+
+def check_manifest(manifest):
+    unknown = set(manifest) - MANIFEST_KEYS
+    check(not unknown, f"manifest fields DAPPMANAGER does not know: {sorted(unknown)}")
+    for key in ("name", "version", "description", "type", "license"):
+        check(key in manifest, f"manifest is missing required field {key}")
+    check(manifest.get("name") == "moav-snowflake.public.dappnode.eth", "unexpected package name")
+    check(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version", "")), "version must be x.y.z")
+    check(manifest.get("type") == "service", "type must be service")
+    blocked = manifest.get("requirements", {}).get("notInstalledPackages", [])
+    check(REPLACED_PACKAGE in blocked, f"requirements.notInstalledPackages must list {REPLACED_PACKAGE}")
+
+
+def check_compose(compose, manifest, raw):
+    name, version = manifest["name"], manifest["version"]
+    major, minor = (int(x) for x in str(compose.get("version", "0.0")).split(".")[:2])
+    check((major, minor) >= (3, 4), "compose version must be 3.4 or higher")
+    check("${" not in raw, "compose must not use ${VAR} interpolation")
+    check(manifest.get("mainService") in compose["services"], "mainService is not a compose service")
+    declared_volumes = set(compose.get("volumes") or {})
+
+    for service, spec in compose["services"].items():
+        where = f"services.{service}"
+        unsafe = set(spec) - SAFE_SERVICE_KEYS
+        check(not unsafe, f"{where}: keys DappNode rejects: {sorted(unsafe)}")
+        check(spec.get("image") == f"{service}.{name}:{version}", f"{where}: image must be {service}.{name}:{version}")
+        check(spec.get("restart") == "unless-stopped", f"{where}: restart must be unless-stopped")
+        check("container_name" not in spec, f"{where}: container_name is replaced at install")
+        check(not spec.get("privileged"), f"{where}: privileged is not allowed")
+        check(spec.get("network_mode") != "host", f"{where}: host networking is not allowed")
+        check("pid" not in spec, f"{where}: pid is not allowed")
+        check("networks" not in spec, f"{where}: leave networks to DAPPMANAGER")
+        check(isinstance(spec.get("build", {}).get("args", {}), dict), f"{where}: build.args must be a mapping")
+        for volume in spec.get("volumes", []):
+            check(isinstance(volume, str), f"{where}: volume long syntax is not allowed")
+            source = str(volume).split(":")[0]
+            check(source in declared_volumes, f"{where}: {volume} is not a declared named volume (bind mounts are rejected)")
+        for port in spec.get("ports", []):
+            match = re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", str(port))
+            check(match, f"{where}: port {port!r} must be host:container/proto with no range")
+            check(not match or match[1] == match[2], f"{where}: {port}: host port must equal container port")
+
+    proxy = compose["services"]["snowflake-proxy"]
+    expected = [f"{p}:{p}/udp" for p in range(PORT_MIN, PORT_MAX + 1)]
+    check(proxy.get("ports") == expected, f"snowflake-proxy must publish {PORT_MIN}-{PORT_MAX}/udp, one entry per port, in order")
+    exporter = compose["services"]["snowflake-exporter"]
+    check(not exporter.get("ports"), "snowflake-exporter must not publish host ports")
+    env = proxy.get("environment", {})
+    check(env.get("SNOWFLAKE_CAPACITY") == str(DEFAULT_CAPACITY), f"default capacity must be {DEFAULT_CAPACITY}")
+    for spec in compose["services"].values():
+        for value in (spec.get("environment") or {}).values():
+            check(isinstance(value, str), "environment values must be strings")
+
+
+def check_versions(manifest, compose):
+    """SDK rules SPEC-M04 and SPEC-M05, plus the Dockerfile defaults."""
+    for upstream in manifest.get("upstream", []):
+        arg, version = upstream["arg"], upstream["version"]
+        users = {
+            s: spec["build"]["args"][arg]
+            for s, spec in compose["services"].items()
+            if arg in spec.get("build", {}).get("args", {})
+        }
+        check(users, f"no service declares the upstream build arg {arg}")
+        for service, value in users.items():
+            pinned = re.fullmatch(re.escape(version) + r"(@sha256:[a-f0-9]{64})?", value)
+            check(pinned, f"services.{service}.build.args.{arg} is {value!r}, manifest says {version!r}")
+
+    for service, spec in compose["services"].items():
+        dockerfile = (PKG / spec["build"]["context"] / "Dockerfile").read_text()
+        defaults = dict(re.findall(r"^ARG (\w+)=(\S+)$", dockerfile, re.M))
+        for arg, value in spec["build"].get("args", {}).items():
+            check(defaults.get(arg) == value, f"{service}: Dockerfile default for {arg} differs from the compose build arg")
+        for image in re.findall(r"^FROM (\S+)", dockerfile, re.M):
+            for arg, value in defaults.items():
+                image = image.replace("${" + arg + "}", value)
+            if image in re.findall(r"^FROM \S+ AS (\S+)", dockerfile, re.M):
+                continue
+            check(re.search(r"@sha256:[a-f0-9]{64}$", image), f"{service}: base image {image} is not pinned by digest")
+        for add in re.findall(r"^ADD ((?:.*\\\n)*.*)$", dockerfile, re.M):
+            if "https://" in add:
+                check(re.search(r"--checksum=sha256:[a-f0-9]{64}", add), f"{service}: a remote ADD has no --checksum")
+
+    proxy_dockerfile = (PKG / "proxy" / "Dockerfile").read_text()
+    block = re.search(r"SNOWFLAKE_PORT_MIN=(\d+)\s*\\\s*SNOWFLAKE_PORT_MAX=(\d+)", proxy_dockerfile)
+    check(block and (int(block[1]), int(block[2])) == (PORT_MIN, PORT_MAX), "proxy/Dockerfile port block differs from the compose ports")
+
+
+def check_wizard(wizard, compose):
+    check(wizard.get("version") == "2", 'setup wizard version must be the string "2"')
+    for field in wizard.get("fields", []):
+        for key in ("id", "title", "description"):
+            check(key in field, f"wizard field {field.get('id')} is missing {key}")
+        target = field.get("target", {})
+        check(target.get("type") == "environment", f"wizard field {field['id']}: only environment targets (no portMapping)")
+        env = compose["services"].get(target.get("service"), {}).get("environment", {})
+        check(target.get("name") in env, f"wizard field {field['id']} targets an env var the compose does not define")
+        if "pattern" in field and target.get("name") in env:
+            check(re.fullmatch(field["pattern"], env[target["name"]]), f"wizard field {field['id']}: the compose default does not match its pattern")
+
+    capacity = next((f for f in wizard.get("fields", []) if f["id"] == "SNOWFLAKE_CAPACITY"), None)
+    check(capacity, "wizard has no SNOWFLAKE_CAPACITY field")
+    if capacity:
+        accepted = [n for n in range(0, 200) if re.fullmatch(capacity["pattern"], str(n))]
+        check(accepted == list(range(1, MAX_CAPACITY + 1)), f"capacity pattern must accept exactly 1 to {MAX_CAPACITY}")
+
+
+def check_targets(targets, compose, manifest):
+    short = short_name(manifest["name"])
+    for entry in targets:
+        check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
+        for target in entry.get("targets", []):
+            match = re.fullmatch(rf"([\w-]+)\.{re.escape(short)}\.dappnode:(\d+)", target)
+            check(match, f"target {target} must be <service>.{short}.dappnode:<port>")
+            check(not match or match[1] in compose["services"], f"target {target} names an unknown service")
+
+
+def check_dashboard(dashboard, manifest):
+    short = short_name(manifest["name"])
+    uid = dashboard.get("uid", "")
+    check(uid.startswith(short), f"dashboard uid must start with {short}")
+    check(len(re.sub(r"[\W_]+", "-", uid)) <= 40, "dashboard uid is longer than 40 characters once sanitised")
+    check("__inputs" not in dashboard, "the DMS manager does not substitute __inputs")
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "datasource" in node:
+                check(
+                    node["datasource"] == {"type": "prometheus", "uid": DMS_DATASOURCE_UID},
+                    f"datasource {node['datasource']!r} is not the DMS Prometheus datasource",
+                )
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(dashboard)
+
+
+def main():
+    files = release_files()
+    if errors:
+        return
+    manifest = json.loads(files["manifest"].read_text())
+    compose_raw = files["compose"].read_text()
+    compose = yaml.safe_load(compose_raw)
+    wizard = yaml.safe_load(files["setupWizard"].read_text())
+    targets = yaml.safe_load(files["prometheusTargets"].read_text())
+    dashboard = json.loads(files["grafanaDashboards"].read_text())
+
+    check_manifest(manifest)
+    check_compose(compose, manifest, compose_raw)
+    check_versions(manifest, compose)
+    check_wizard(wizard, compose)
+    check_targets(targets, compose, manifest)
+    check_dashboard(dashboard, manifest)
+    check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
+
+
+if __name__ == "__main__":
+    main()
+    if errors:
+        print(f"moav-snowflake: {len(errors)} problem(s)")
+        for error in errors:
+            print(f"  - {error}")
+        sys.exit(1)
+    print("moav-snowflake: all checks passed")
