@@ -2,7 +2,7 @@
 
 How the `moav` package gets onto a DappNode today, and what its settings mean.
 
-> **The package is not published.** It is in no DappNode registry and on no IPFS node, so it cannot be installed from the DAppStore. The one install path that exists is the development install below, which needs root on the node. It is meant for testing. As installed, the package relays nothing ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)).
+> **The package is not published.** It is in no DappNode registry and on no IPFS node, so it cannot be installed from the DAppStore. The one install path that exists is the development install below, which needs root on the node. It is meant for testing. As installed, the package sets itself up: keys, first users, configs and an admin password, with nothing written by hand ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)).
 
 ## What you need
 
@@ -26,7 +26,7 @@ The package was installed and checked on one test node: DappNode core with DAPPM
 Check the package first, on your own machine:
 
 ```bash
-moav/scripts/validate.py                     # needs PyYAML
+python3 -I moav/scripts/validate.py           # needs PyYAML
 moav/scripts/gen-dms-dashboards.py --check   # the committed dashboards match MoaV
 ```
 
@@ -59,11 +59,19 @@ What the development install does not do: it does not show the disclaimer, and i
 
 ## After the install
 
-- The package is listed under "My custom packages", with seven containers.
-- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `moav-admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
-- `moav-singbox`, `moav-xray` and `moav-awg` are running and idle. Nothing listens on the published ports until a config exists.
+About a minute after the install, with nothing done by hand:
+
+- The package is listed under "My custom packages", with seven containers, all running.
+- On the package's page in the DappNode admin UI there are two values from the package: **`admin-url`**, and **`admin-password`** (shown once, on the first start; copy it). `moav-admin` made them and handed them over through DAPPMANAGER's `data-send`.
+- `http://moav.public.dappnode:8443` is the admin page. Every request needs that password; the browser asks for a user name as well, and any name will do. The page answers inside DappNode's network only: `moav-admin` publishes no port.
+- `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-awg` are listening on the ports below. They idled until `moav-admin` had rendered their configs, a few seconds into the start.
+- The admin page lists the users (`INITIAL_USERS` of them, named `user01`, `user02`, and so on) and gives each one's bundle: the `moav://` link and QR code, one link or file per protocol, the Telegram proxy link, and a client guide. Bundles are made when the page is opened and kept nowhere.
 - If DMS is installed, four dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
-- The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md). It describes the package as it will behave once the control plane exists, and says so at the top.
+- The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md).
+
+**Lost password.** Delete `admin/password.hash` from the `state` volume (the package's File Manager tab), and restart the package: it makes a new password and sends it to the package page. While the file is gone the admin page refuses every request.
+
+**What the first start does.** [docs/DESIGN-control-plane.md](DESIGN-control-plane.md), section 3.1, is the description; in short: `moav-admin` makes the server's keys under `state/server/` (only if they are not there, so a restored backup is the same server), creates the users, renders each enabled protocol's config into `configs/` and writes `configs/.generation` last. A change to a setting restarts `moav-admin`, which renders again; the protocol containers notice the new generation within five seconds and start again on their new config (`moav-awg` takes a new peer without a restart).
 
 ### Ports
 
@@ -83,9 +91,7 @@ DappNode forwards published ports through UPnP when the router supports it; othe
 
 ## Settings
 
-`setup-wizard.json` defines ten fields. DappNode shows them under the package's **Config** tab.
-
-**In this version they are stored and not applied.** Each is kept as an environment value on the `moav-admin` service, and nothing reads it. Switching a protocol off here does not stop it.
+`setup-wizard.json` defines ten fields. DappNode shows them under the package's **Config** tab, and saving restarts `moav-admin`, which reads them and renders again.
 
 | Field | Variable | Default | Accepts | Meaning |
 |---|---|---|---|---|
@@ -95,12 +101,16 @@ DappNode forwards published ports through UPnP when the router supports it; othe
 | Snell | `ENABLE_SNELL` | `true` | `true`, `false` | Offer Snell v5 on 8389/tcp |
 | AmneziaWG | `ENABLE_AMNEZIAWG` | `true` | `true`, `false` | Offer AmneziaWG on 51821/udp |
 | Telegram MTProxy | `ENABLE_TELEMT` | `true` | `true`, `false` | Offer the Telegram proxy on 993/tcp |
-| AmneziaWG over wstunnel | `ENABLE_WSTUNNEL` | `true` | `true`, `false` | Offer AmneziaWG inside a WebSocket on 8080/tcp, for networks that block UDP |
-| Reality target | `REALITY_TARGET` | `dl.google.com:443` | `host:port` | The website Reality imitates. It must support TLS 1.3 and HTTP/2. Avoid very well-known sites; see [Choosing a Reality Target](https://moav.sh/docs/SETUP/#choosing-a-reality-target-sni) |
+| AmneziaWG over wstunnel | `ENABLE_WSTUNNEL` | `true` | `true`, `false` | Offer AmneziaWG inside a WebSocket on 8080/tcp, for networks that block UDP. Needs AmneziaWG on |
+| Reality target | `REALITY_TARGET` | `dl.google.com:443` | `host:port` | The website Reality and XHTTP imitate. It must support TLS 1.3 and HTTP/2. Avoid very well-known sites; see [Choosing a Reality Target](https://moav.sh/docs/SETUP/#choosing-a-reality-target-sni) |
 | Telegram proxy front domain | `TELEMT_TLS_DOMAIN` | `dl.google.com` | a host name, no port | The website the Telegram proxy imitates. It must serve TLS 1.3 on 443 |
-| Users to create | `INITIAL_USERS` | `1` | 1 to 10 | How many users to create at first start. Keep it small: every user leaves from your home IP address |
+| Users to create | `INITIAL_USERS` | `1` | 1 to 10 | How many users to create at first start, and only when there are none. Keep it small: every user leaves from your home IP address |
 
-There is no password field, on purpose: every package on a DappNode can read another package's settings. The ten names are MoaV's own bootstrap inputs. Whether they stay is an open decision in [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).
+A switch applies to the running package: a protocol that is off has its config removed and its container goes back to idling, so the port stops listening; one that is on again gets a config and starts. Keys and users are the same either way. A value that does not fit its pattern falls back to its default, and the `moav-admin` log says so.
+
+There is no password field, on purpose: every package on a DappNode can read another package's settings.
+
+The ports are not settings. A package cannot learn a remapped host port, so each is a constant of the package, and the bundles carry it.
 
 Egress isolation is not a setting. It is always on.
 
@@ -110,11 +120,11 @@ Run `dev-install.sh` again. It replaces the containers and keeps the volumes.
 
 **Raise the version whenever `prometheus-targets.json` or a dashboard changes.** DMS reads a package's targets and dashboards again only when the package's version changes ([MONITORING.md](MONITORING.md#dms-reads-targets-again-only-on-a-version-change)). The version is in `dappnode_package.json` and in the five image tags in `docker-compose.yml`; `validate.py` fails if they disagree.
 
-## Trying the data plane
+## Getting a client config
 
-To see traffic pass before the control plane exists, write the server configs to the `configs` volume by hand. [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) gives the paths, the owner and the modes, and what each config must contain. [CONNECTING.md](CONNECTING.md) covers the client side.
+Open `admin-url`, sign in, and open a user. The client side is in [CONNECTING.md](CONNECTING.md).
 
-To run the package on a workstation without a DappNode, see [moav/README.md, "Develop"](../moav/README.md#develop).
+To run the package on a workstation without a DappNode, see [moav/README.md, "Develop"](../moav/README.md#develop). There is no DAPPMANAGER to take the admin password, and it is shown nowhere else, so the admin page cannot be opened; the protocol services still start on the configs `moav-admin` renders.
 
 ## The release path
 

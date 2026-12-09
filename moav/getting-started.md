@@ -1,6 +1,14 @@
 # MoaV is installed
 
-> **Setup is manual in this release.** The built-in setup that creates keys, users and client configurations is not finished yet. Until it is, you place the server configurations on the package's `configs` volume yourself, following [the install guide](https://github.com/MotherofallVPNs/moav-dappnode/blob/main/docs/INSTALL.md), and `http://moav.public.dappnode` shows a placeholder page. With a configuration in place, every protocol below relays traffic as described.
+## First steps
+
+Nothing has to be set up by hand. At first start the package made its own keys and its first users, and brought every protocol up.
+
+1. **Open this page** (the package's page in the DappNode admin UI) and look for the two values the package put here: **`admin-url`** and **`admin-password`**. The password is shown once, on the first start; copy it now.
+2. **Open the admin page** at `http://moav.public.dappnode:8443` with that password (your browser asks for a user name too; type anything, for example `admin`). It works from your DappNode VPN, Wi-Fi or LAN, and nowhere else.
+3. **Hand out bundles.** Under **Users**, open a user to get their bundle: a `moav://` link and QR code for [moav-client](https://moav.sh/docs/client/), the link or file for each protocol, the Telegram proxy link, and a client guide. A bundle is a working credential. Send it the way you would send a password, and give each person their own.
+
+**If you lose the password:** open the package's **File Manager** tab, go to the `state` volume, and delete `admin/password.hash`. Then restart the package. It makes a new password and puts it on this page; until then the admin page refuses every request.
 
 MoaV turns your DappNode into a proxy server for people you choose. They connect to your node from a censored network and reach the open internet through it.
 
@@ -11,7 +19,7 @@ MoaV turns your DappNode into a proxy server for people you choose. They connect
 - Abuse complaints, copyright notices and questions from the police go to the holder of the internet connection. That is you.
 - Your ISP's terms may not allow running a proxy for other people.
 - The law where you live applies to you, not to the people you help.
-- Only give access to people you know and trust. The package starts with one user and has no public sign-up.
+- Only give access to people you know and trust. The package starts with the number of users you chose in the setup (one by default) and has no public sign-up.
 
 You accepted the [disclaimer](disclaimer.md) at install. If this is not a risk you want, remove the package.
 
@@ -31,11 +39,11 @@ A name that resolves to one of these addresses is refused as well. Egress isolat
 
 ## What "domainless" means
 
-This first release needs no domain name and no TLS certificate.
+This package needs no domain name and no TLS certificate.
 
 - **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), Telegram MTProxy, AmneziaWG, and AmneziaWG over wstunnel for networks that block UDP. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
 - **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels.
-- **Clients connect to your home address.** If your ISP changes your IP address, the configurations you handed out may stop working until they are issued again.
+- **Clients connect to your home address.** The bundles carry the address DappNode reports as your public IP. If your ISP changes it, the bundles you handed out stop working until you give people new ones from the admin page.
 - **There is no fallback.** If a censor blocks your home IP address, no CDN or second route stands in front of it.
 - **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. Snowflake still can.
 
@@ -52,24 +60,26 @@ This first release needs no domain name and no TLS certificate.
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
 - **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `moav-awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
-- **Reality is on 4443, not 443.** Port 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds it, and a package that asks for 443 next to it fails to install. So the default is 4443. The port can change in a later release, once the control plane can carry it into the client configs.
+- **Reality is on 4443, not 443.** Port 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds it, and a package that asks for 443 next to it fails to install. So the default is 4443, and the bundles carry it.
 
 ## Admin page
 
-`http://moav.public.dappnode`, reachable only from inside your DappNode: over its WireGuard or Tailscale VPN, its Wi-Fi, or your LAN. It is never published to the internet.
+`http://moav.public.dappnode:8443`, reachable only from inside your DappNode: over its WireGuard or Tailscale VPN, its Wi-Fi, or your LAN. It is never published to the internet. Every request needs the admin password, because other packages on your node can reach the page too.
 
-In this version it is a placeholder. No password is asked for in the setup wizard, on purpose: every package on a DappNode can read another package's settings.
+The password is made inside the package and shown on this page through DappNode's own hand-off. It is not in the setup wizard, on purpose: every package on a DappNode can read another package's settings. It is stored as a hash, never logged, and a few wrong tries in a minute lock the address out for a minute.
+
+In this version the page shows which protocols are on and listening, the users, and each user's bundle. Creating and removing users from the page comes in a later version.
 
 ## Settings
 
-Under the package's **Config** tab. In this release they are stored for the built-in setup and not yet applied.
+Under the package's **Config** tab. DappNode restarts `moav-admin` when you save, and the change is applied at once: a protocol you switch off stops listening within about ten seconds, and one you switch on starts. Nothing else changes: the keys and the users stay.
 
 - **Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG** (default on): which protocols to offer.
 - **Telegram MTProxy** (default on): the Telegram proxy on 993/tcp.
-- **AmneziaWG over wstunnel** (default on): AmneziaWG carried in a WebSocket on 8080/tcp.
-- **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites.
-- **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates.
-- **Users to create** (default 1): users created at first start.
+- **AmneziaWG over wstunnel** (default on): AmneziaWG carried in a WebSocket on 8080/tcp. It needs AmneziaWG on as well.
+- **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites. Changing it changes the bundles: hand out new ones.
+- **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates. Changing it changes the Telegram links.
+- **Users to create** (default 1): used once, at first start, and only when there are no users yet.
 
 ## Dashboards
 
@@ -86,7 +96,7 @@ DMS is optional. Without it the package runs the same; you only lose the dashboa
 ## Good to know
 
 - **Metrics are visible inside your DappNode.** Other packages on the same node can read this package's metrics, which include user names and per-user connection counts. They do not include the sites your users visit.
-- **Backup.** The package's **Backup** tab saves the keys, users and rendered configurations. Restoring it brings back every configuration you issued.
+- **Backup.** The package's **Backup** tab saves the keys, the users and the rendered configurations. Restoring it brings back the same server with the same users, so every bundle you issued keeps working. The admin password comes back with it; the admin address is put on this page again.
 
 ## Links
 

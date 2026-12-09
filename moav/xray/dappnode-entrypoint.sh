@@ -3,13 +3,15 @@
 #
 # MoaV renders the Xray config on the host and bind-mounts it. DappNode has no
 # bind mounts, so the config arrives on the shared `configs` volume, written by
-# the package-side control plane. That control plane does not exist yet (see
-# ../CONTROL_PLANE.md). This script does the things that do not depend on it,
-# then hands over to MoaV's unmodified entrypoint:
+# the package's control plane (`moav-admin`, see ../CONTROL_PLANE.md). This
+# script gates on that config, watches for a change, and does the rest, then
+# hands over to MoaV's unmodified entrypoint:
 #
 #   1. pins egress isolation on
 #   2. idles until a config exists, instead of exiting and restart-looping
 #   3. pins the stats API to localhost, read-only, with the counters on
+#   4. stops when the control plane changes this service's config, so that
+#      Docker starts it again on the new one
 set -eu
 
 # What the control plane renders, on the read-only `configs` volume.
@@ -26,25 +28,52 @@ log() { echo "[moav-xray] $*"; }
 # value is fixed here, after any environment the owner may have added.
 export EGRESS_ISOLATION=on
 
-# STUB(control-plane): start-up gate only.
-# TODO(control-plane): nothing here reacts to a config that changes after
-# start. MoaV's entrypoint writes its runtime copy once, so a new config needs
-# a container restart until the reload interface in ../CONTROL_PLANE.md is
-# decided and built. Protocol toggles are the same gap: with no config this
-# container idles; it cannot be told to idle while a config is present.
-if [ ! -s "$SOURCE_CONFIG" ]; then
-    log "no config at ${SOURCE_CONFIG}: the control plane has not rendered one"
+# Reload without Docker (docs/DESIGN-control-plane.md, 3.3). The control plane
+# writes /configs/.generation last, after every config it installs, and it
+# changes only when a config does. A change that touches this service's own
+# config ends it, cleanly: Docker's `restart: unless-stopped` starts it again,
+# and the code below pins the new config. A change to another service's config
+# is none of its business. The daemon is PID 1 here, and it stops on SIGTERM as
+# it does on `docker stop`.
+GENERATION_FILE=/configs/.generation
+WATCH_SECONDS=5
+generation_now() { cat "$GENERATION_FILE" 2>/dev/null || true; }
+config_sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || true; }
+watch_generation() {
+    while true; do
+        sleep "$WATCH_SECONDS"
+        now="$(generation_now)"
+        [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
+        if [ "$(config_sum "$SOURCE_CONFIG")" != "$START_SUM" ]; then
+            log "the config changed; stopping so that Docker starts this service again on the new one"
+            kill -TERM 1
+            return 0
+        fi
+        START_GENERATION="$now"
+    done
+}
+
+# The gate: nothing starts until the control plane has rendered this service's
+# config and the generation file that says the set is whole. A protocol that is
+# switched off has its config removed, and the service idles; it does not exit.
+ready() { [ -s "$SOURCE_CONFIG" ] && [ -s "$GENERATION_FILE" ]; }
+if ! ready; then
+    log "no config at ${SOURCE_CONFIG}, or no generation file: the control plane has not rendered them, or this protocol is off"
     log "idling; nothing listens on 2096 until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
-    while [ ! -s "$SOURCE_CONFIG" ]; do
+    while ! ready; do
         sleep "$POLL_SECONDS" &
         wait "$!" || true
     done
     trap - TERM INT
     log "config found"
 fi
+# What it is read in, taken before it is read: a change after this point is seen
+# by the watcher, and a change before it is in what is read.
+START_GENERATION="$(generation_now)"
+START_SUM="$(config_sum "$SOURCE_CONFIG")"
 
 # Xray's API is a control API (docs/DECISIONS.md, section 12): with
 # HandlerService it adds and removes users and inbounds. The metrics need its
@@ -85,5 +114,8 @@ if ! (
     log "could not read ${SOURCE_CONFIG} as JSON; not starting"
     exit 1
 fi
+
+# From here this is xray, PID 1; the watcher is its child.
+watch_generation &
 
 exec /entrypoint.sh

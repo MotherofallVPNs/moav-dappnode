@@ -1,23 +1,13 @@
 #!/bin/sh
-# STUB(control-plane): placeholder for the package-side control plane.
-#
-# Serves one static page on port 80 so that the package's main service stays up
-# and http://moav.public.dappnode answers. It does nothing else.
-#
-# TODO(control-plane): replace this with the controller described in
-# ../CONTROL_PLANE.md. Until then no config is rendered, so the moav-singbox and
-# moav-xray containers idle and the package relays no traffic.
+# moav-admin: the control plane. The reconcile, the password and the hand-off
+# to DAPPMANAGER run inside the app before its first request (app/boot.py).
 set -eu
 
-log() { echo "[moav-admin] $*"; }
+# A volume is mounted over these, and the image makes them 700 and 755. A
+# restored or older volume might not carry that.
+chmod 700 /state 2>/dev/null || true
 
-log "STUB: the package-side control plane is not implemented"
-log "no keys, users or configs are created; moav-singbox and moav-xray stay idle"
-log "the settings from the setup wizard are stored on this service and not read"
-
-# Runs as PID 1. Python installs no SIGTERM handler, and PID 1 ignores a signal
-# it does not handle, so stop it from the shell instead.
-python -m http.server 80 --bind 0.0.0.0 --directory /app/www &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; exit 0' TERM INT
-wait "$SERVER_PID"
+# No access log: it would hold every client address next to every URL, and a user
+# name is in the URL of a bundle. Warnings and errors only.
+exec python3 -m uvicorn main:app --app-dir /srv/control --host 0.0.0.0 --port 8443 \
+    --no-access-log --log-level warning --no-server-header

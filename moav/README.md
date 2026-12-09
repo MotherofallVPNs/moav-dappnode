@@ -2,7 +2,7 @@
 
 DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the services of Phase 3.
 
-**State: scaffold, installed on the test node. The package installs through DAPPMANAGER and runs, and DMS scrapes it. As shipped it still relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Reality, Shadowsocks-2022, XHTTP, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel were checked end to end with server configs written to the `configs` volume by hand ([Checked so far](#checked-so-far)).**
+**State: 0.3.0, control plane phase 1, installed on the test node. A fresh install needs no hand-written config: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, and sends the owner the admin page's address and password through DAPPMANAGER. The owner opens a user's bundle on that page. Creating and revoking users from the page is phase 2 ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)).**
 
 ## Layout
 
@@ -19,11 +19,14 @@ moav/
 ├── xray-grafana-dashboard.json        generated, do not edit by hand
 ├── amneziawg-grafana-dashboard.json   generated, do not edit by hand
 ├── telemt-grafana-dashboard.json      generated, do not edit by hand
-├── CONTROL_PLANE.md                   what is stubbed, requirements, open decisions
-├── admin/                             STUB: placeholder for the control plane
-│   ├── Dockerfile
+├── CONTROL_PLANE.md                   pointer, and what the protocol services expect of the control plane
+├── admin/                             the control plane: FastAPI app, reconcile script, bundle rendering
+│   ├── Dockerfile                     MoaV's scripts and templates by SHA, the Reality port patch
+│   ├── requirements.txt               hashed
 │   ├── entrypoint.sh
-│   └── stub.html
+│   ├── bin/reconcile.sh               identity, users, one config per enabled protocol, .generation
+│   ├── bin/wg                         the two `wg` calls MoaV's key helpers make
+│   └── app/                           auth, DAPPMANAGER data-send, users, bundles, status, templates
 ├── singbox/
 │   ├── Dockerfile
 │   ├── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the Clash API, starts the exporter
@@ -58,7 +61,7 @@ The release files sit in the package root because DappNode only looks there. The
 
 | Service | Alias | What it runs | Published ports |
 |---|---|---|---|
-| `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | **Stub.** A static placeholder page on `:80` | none |
+| `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | The control plane: reconciles state into `configs`, serves the admin page on `:8443` (HTTP Basic, behind a login rate limit), renders bundles on demand | none |
 | `moav-singbox` | `moav-singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
 | `moav-xray` | `moav-xray.moav.public.dappnode` | Xray under MoaV's entrypoint: VLESS + XHTTP + Reality | 2096/tcp |
 | `moav-telemt` | `moav-telemt.moav.public.dappnode` | Telegram MTProxy (telemt, Fake-TLS) under MoaV's entrypoint. MoaV's telemt exporter beside it on `:9104` | 993/tcp |
@@ -131,7 +134,7 @@ The dashboards are derived from MoaV's `singbox.json`, `xray.json`, `amneziawg.j
 
 Added for DappNode:
 
-- **Start-up gate.** MoaV's entrypoints exit when there is no config. Here that would be a restart loop until the control plane exists, so `dappnode-entrypoint.sh` idles until a config appears.
+- **Start-up gate.** MoaV's entrypoints exit when there is no config. Here that would be a restart loop on the first start, before `moav-admin` has rendered anything, so `dappnode-entrypoint.sh` idles until a config and `.generation` appear. It then polls `.generation` every 5 seconds: `moav-awg` applies a change to its peers with `awg syncconf` and keeps the tunnels up, the other services exit and Docker starts them on the new config.
 - **Egress isolation pinned on.** MoaV has an `EGRESS_ISOLATION` switch. The entrypoints set it to `on` after reading the environment, and the compose does not carry it, so it is not a setting (DECISIONS, section 4).
 - **Non-root from the start**, and the `setpriv` shim that follows from it.
 - **`/tmp` emptied at every start** of `moav-singbox`. MoaV runs the container read-only with a tmpfs on `/tmp`; DappNode accepts neither compose key, and a restarted container keeps its filesystem. MoaV's entrypoint skips log scrubbing when its FIFO in `/tmp` already exists, so without this a restart wrote user names next to destinations to the `logs` volume. The Dockerfile fails the build if the FIFO moves.
@@ -189,9 +192,9 @@ docker compose up -d
 docker compose logs -f
 ```
 
-`docker compose up` publishes 4443, 8388, 8389, 2096, 993, 8080 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `moav-awg` needs `/dev/net/tun` on the host.
+`docker compose up` publishes 4443, 8388, 8389, 2096, 993, 8080 and 51821/udp on the machine it runs on, and `moav-admin` reconciles on its first start, so they listen. On a workstation there is no DAPPMANAGER to take the password, and the password is shown nowhere else, so the admin page cannot be opened there; the protocol services still start on the rendered configs. `moav-admin` logs that `data-send` failed and makes a new password at its next start. `moav-awg` needs `/dev/net/tun` on the host.
 
-To run the data plane without the control plane, write a sing-box, an Xray, a telemt and an AmneziaWG config, and the wstunnel path secret, to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
+The checks under "Checked so far" before the control plane were made with server configs written to the `configs` volume by hand, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md).
 
 ## Install on a node
 
@@ -341,6 +344,21 @@ Observations about MoaV, not this package:
 - The exporter asks the Clash API for sing-box's version on its first poll and then every three hours. Here it starts before sing-box, so the first poll finds nothing listening and `singbox_version_info` is missing for the first three hours after a start. Nothing in MoaV's compose orders its exporter after sing-box either. A retry until the version is known would be a small change in MoaV's exporter; it is not made here.
 - A multiplexed client (MoaV's Shadowsocks-2022 bundle enables `h2mux`) opens one connection and carries its requests as streams. sing-box logs a stream without the user name, so `singbox_user_connections` counts multiplex sessions for such a client, not requests.
 
+### Control plane, phase 1 (0.3.0, on the test node)
+
+- **A fresh install relays with no hand-written config.** The `state` and `configs` volumes were removed, then the package was installed. `moav-admin` made the identity and the first user, rendered a config for each of the seven protocols, wrote `.generation`, and sent `admin-password` and `admin-url` to DAPPMANAGER (both keys read back through `packageGet`; the password was never printed). Every protocol container left its idle gate and listened, and DMS's targets for the package were `up`.
+- **The bundle, from this machine.** The admin page was opened through an SSH tunnel with that password (a wrong or no password gets 401). The overview showed seven of seven protocols listening. User 1's bundle was fetched from it, and each client below was built from the bundle's files:
+  - Reality, Shadowsocks-2022, XHTTP, AmneziaWG and AmneziaWG over wstunnel each passed traffic with the egress address equal to the node's. Reality's `server_port` in the bundle is 4443.
+  - Telegram MTProxy: a hand-made Fake-TLS client with the bundle's secret got Telegram's `resPQ` from data centres 2 and 4; a wrong secret got nothing.
+  - Egress isolation, TCP, through Reality, Shadowsocks-2022 and XHTTP: DAPPMANAGER, `moav-admin`, `my.dappnode`, `169.254.169.254` and the node's private and gateway addresses get no answer while a public site loads.
+  - Egress isolation through AmneziaWG, direct and inside wstunnel, TCP: fourteen internal targets (DAPPMANAGER on both networks and under a public name that resolves to it, DMS's Prometheus on both networks and Grafana, the three exporters, `moav-wstunnel`, the metadata address, the node's SSH on its two addresses) answer from inside `moav-awg` and get no answer through either tunnel, while a public address answers through both. A DNS query to DappNode's resolver is answered inside `moav-awg` and not through the tunnel.
+- **A toggle reaches the service without a hand restart.** `ENABLE_SNELL=false` was set with DAPPMANAGER's `packageSetEnvironment`. `moav-admin` restarted, changed `.generation`, and `moav-singbox` logged "the config changed; stopping", restarted by itself, listed no `snell-in` and no longer listened on 8389. Reality, Shadowsocks-2022 and XHTTP still passed traffic. Setting it back to `true` brought `snell-in` and 8389 back.
+- **AmneziaWG takes a new peer without a restart.** A second user was added to `state` and `moav-reconcile` run again. `moav-awg` kept its start time and restart count (0), logged "the peers were updated on the running interface", and `awg show` listed two peers; the client tunnels that were already up kept their transfer counters and went on passing traffic, with the egress address still the node's. `moav-singbox`, `moav-xray` and `moav-telemt` restarted, as designed. Removing the user and reconciling again took the peer out the same way, and `.generation` returned to its first value: it is a digest of the installed configs.
+- **No secret in a log, an env or a metric.** The Reality, Shadowsocks, Snell, wstunnel and AmneziaWG server secrets, user 1's credentials and the admin password were each searched for in every container's log, environment and command line, and in the four metrics endpoints: no hit. (One user's AmneziaWG *public* key is a metric label; MoaV's exporter does that, and it is not a secret.)
+- `docker inspect`: `moav-admin` runs as 2000:2000 with `cap_drop: ALL`, 192 MB and half a CPU; no new capabilities anywhere.
+
+Not covered: the Telegram app itself, a client on a phone, UDP for Shadowsocks-2022, and a second fresh install on a node with UPnP.
+
 ## To check on the test node
 
 - [x] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
@@ -365,10 +383,10 @@ Observations about MoaV, not this package:
 
 Marked `TODO(Shayan)` because they need a decision, not more code.
 
-- **TODO(Shayan): the control plane.** Everything in [CONTROL_PLANE.md](CONTROL_PLANE.md), starting with reuse or rewrite. Nothing else in this package can be finished before it.
+- **Control plane: phase 1 is built, phases 2 and 3 are open** ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Phase 2 owes creating and revoking users from the page, the wizard-to-reconcile round trip for user count, and last-seen. Nothing on that list needs a decision beyond what the design document records.
 - **TODO(Shayan): UDP egress isolation against the capability ceiling.** sing-box routes a UDP session on its first packet; later packets can name any destination. MoaV closes that with an `iptables` filter in the container, which needs `NET_ADMIN`. The roadmap allows nothing beyond `NET_BIND_SERVICE` in this phase, so the filter is not installed, and MoaV's entrypoint logs a warning and carries on. DECISIONS, section 4, says the package does not ship without egress isolation. The choices are `NET_ADMIN` on `moav-singbox`, no UDP in Phase 2 (drop 8388/udp), or accepting the gap. Xray checks every packet and is not affected.
 - **The Xray access log: decided, waiting on a MoaV release.** At MoaV v2.5.2, the release this package pins, the log holds user, client address and destination for every XHTTP connection, on the `metrics` volume (see the observations above). The decision was a scrubber in MoaV's Xray entrypoint, as for sing-box, and it is done: [MotherofallVPNs/MoaV#404](https://github.com/MotherofallVPNs/MoaV/pull/404) counts each line per user, country and site inside the Xray container and scrubs it before it is written. This package takes it when `MOAV_VERSION` moves to a release that contains it; that bump also adds Python and the GeoIP mount to the `moav-xray` image and drops the exporter's read of the log. Until then [docs/PRIVACY.md](../docs/PRIVACY.md) describes the gap.
-- **Reality on 4443: resolved.** Decided by Shayan (DECISIONS, section 13). DappNode's HTTPS package holds 443, so Reality's published port is 4443, and `moav-singbox` pins the Reality inbound's `listen_port` to it in the runtime copy. The port can change in a later release, once the control plane can carry it into the client configs.
+- **Reality on 4443: resolved.** Decided by Shayan (DECISIONS, section 13). DappNode's HTTPS package holds 443, so Reality's published port is 4443, and `moav-singbox` pins the Reality inbound's `listen_port` to it in the runtime copy. The control plane now carries it into the client configs (`PORT_REALITY`, patched into MoaV's scripts at image build with assertions), so the port can change in a later release.
 - **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
 - **GeoIP: resolved.** The `moav-exporters` container downloads DB-IP's country database into the `geoip` volume at every start and once a month, so country labels are real instead of `XX`. See [Metrics](#metrics). What is left open: the database is a monthly download from db-ip.com, unpinned by nature, with no checksum to compare against.
 - **Service keys: resolved.** Every core service key starts with `moav-` (`moav-admin`, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel`, `moav-awg`, `moav-exporters`), as in `moav-snowflake`: a service also gets a bare DNS name on DappNode's shared network, and a generic one could collide with another package's. The build directories keep their short names. `moav-exporters` still holds the Xray and AmneziaWG exporters; nothing forces the Xray one into `moav-xray`, because its stats API is already read there. The AmneziaWG one stays out of `moav-awg`, which is root with `NET_ADMIN`.

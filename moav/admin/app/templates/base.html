@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>MoaV on DappNode{% block title %}{% endblock %}</title>
+    <link rel="stylesheet" href="/static/moav.css">
+    <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+    <div class="shell">
+        <div class="topbar">
+            <h1>Mo<span>a</span>V <small>on DappNode</small></h1>
+            <div class="topbar-right">
+                <a class="btn{% if active == 'overview' %} btn-green{% endif %}" href="/">Overview</a>
+                <a class="btn{% if active == 'users' %} btn-green{% endif %}" href="/users">Users</a>
+            </div>
+        </div>
+        {% block body %}{% endblock %}
+        <div class="footer">
+            <div class="footer-row">
+                <span class="footer-info">Clients connect to {% if host %}<code>{{ host }}</code>{% else %}<strong>no public address yet</strong>{% endif %}</span>
+                <span class="footer-sep">·</span>
+                <span class="footer-info">A bundle is a working credential: hand it over like a password.</span>
+            </div>
+        </div>
+    </div>
+    <script src="/static/app.js"></script>
+</body>
+</html>

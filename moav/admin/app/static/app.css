@@ -1,0 +1,18 @@
+/* What the pages need beyond MoaV's own stylesheet (moav.css, cut from its dashboard). */
+.topbar h1 small { font-size: 0.65rem; color: var(--text-dim); font-weight: 400; margin-left: 0.4rem; }
+.topbar-right { gap: 0.4rem; }
+.hint { color: var(--text-dim); font-size: 0.8rem; line-height: 1.5; }
+.hint code, .footer code { font-family: var(--mono); background: var(--surface2); padding: 0.05rem 0.3rem; border-radius: 3px; }
+.svc-state { display: inline-flex; align-items: center; gap: 0.45rem; font-family: var(--mono); font-size: 0.78rem; }
+.qr-row { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
+.qr { background: #fff; padding: 0.4rem; border-radius: 4px; line-height: 0; flex: 0 0 auto; }
+.qr svg { width: 220px; height: 220px; }
+.grow { flex: 1 1 320px; min-width: 0; }
+pre.secret {
+    font-family: var(--mono); font-size: 0.72rem; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 0.6rem 0.75rem; margin: 0.5rem 0; white-space: pre-wrap; word-break: break-all;
+    max-height: 22rem; overflow: auto;
+}
+details { border-bottom: 1px solid var(--border); padding: 0.5rem 0; }
+details:last-child { border-bottom: none; }
+summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
