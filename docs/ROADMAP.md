@@ -2,7 +2,17 @@
 
 The phased plan from [brief.md](brief.md) section G.2, adjusted for [DECISIONS.md](DECISIONS.md) and [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md).
 
-**Current state: investigation and source research complete. Phases 0 to 4 are built in a row, with no gate between them.** The outreach to DappNode runs in parallel and does not block the build. It only has to land before Phase 4.
+## Where things stand
+
+| Phase | Scope | State |
+|---|---|---|
+| 0 | Egress isolation in MoaV | Done, in MoaV core (`scripts/lib/egress-isolation.sh`) |
+| 1 | `moav-snowflake` | Done: built, installed on a test node, relaying, in DMS |
+| 2 | `moav` domainless MVP | Services done and verified (Reality, Shadowsocks-2022, Snell, XHTTP). **Control plane not built**: configs are placed by hand ([../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md)) |
+| 3 | AmneziaWG, `moav-conduit`, wstunnel, Telegram MTProxy, notifications | AmneziaWG done (in `moav`), `moav-conduit` done. **Not started**: wstunnel, Telegram MTProxy (`telemt`), AmneziaWG-over-wstunnel bundles, `notifications.yaml` |
+| 4 | Publish | **Not started**: registry, signing key, store listing, moav.sh docs page. Needs DappNode's answers below |
+
+The detail of each phase follows as it was planned.
 
 ## Phase 0: MoaV prerequisite
 
@@ -67,7 +77,7 @@ Build rules: full aliases for every internal call, host port equal to container 
 - Store listing, and DappNode retiring or redirecting their Snowflake package.
 - Docs page on moav.sh.
 
-Needs DappNode's answers to the four questions in [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md).
+Needs DappNode's answers on three things: whether our signing key can join the trusted list for `public.dappnode.eth` (or whether they prefer `dnp.dappnode.eth`); whether a circumvention proxy that exits from the operator's residential IP is acceptable in the DAppStore, and any disclaimer wording they require; and whether they will retire or redirect `snowflake.public.dappnode.eth` once `moav-snowflake` is published. Our findings about their platform, which they may correct, are in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md).
 
 ## Later: domain mode (separate design)
 
