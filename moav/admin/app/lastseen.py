@@ -9,19 +9,22 @@ What the exporters give, and no more:
 For sing-box and Xray a time is made here by looking at the exporters every half
 minute: a user whose count has gone up since the last look was seen then, to the
 half minute; a user who is flagged active was seen in the five minutes before the
-flag was last up, so that is where the time is put. That is kept in memory and
-nowhere else, so it starts again when moav-admin does; until a user is seen again,
-a count above zero says "earlier", which is all the exporter can tell. Nothing is written to a volume, and no
-address, destination or credential is read: only the user names.
+flag was last up, so that is where the time is put. Those times survive a restart
+of moav-admin in `state/admin/lastseen.json`: user names and times, and the names
+of users who connected before this record began ("earlier"), and nothing else. No
+address, destination or credential is read or kept. A revoked or regenerated user
+is dropped from it.
 """
 
+import json
 import logging
-import re
+import os
 import threading
 import time
-import urllib.request
 
-from settings import service_host
+import metrics
+from settings import ADMIN_DIR
+from users import list_users
 
 log = logging.getLogger("moav.lastseen")
 
@@ -32,25 +35,7 @@ SOURCES = {
 AWG = ("moav-exporters", 9587)
 INTERVAL = 30.0
 FRESH_SECONDS = 10.0
-_LINE = re.compile(r'^(?P<metric>[a-z_]+)\{(?P<labels>[^}]*)\}\s+(?P<value>[-+0-9.eE]+)$')
-_LABEL = re.compile(r'(\w+)="([^"]*)"')
-
-
-def _scrape(service: str, port: int) -> list[tuple[str, dict, float]] | None:
-    try:
-        with urllib.request.urlopen(f"http://{service_host(service)}:{port}/metrics", timeout=3) as response:
-            text = response.read(4_000_000).decode(errors="replace")
-    except (OSError, ValueError):
-        return None
-    rows = []
-    for line in text.splitlines():
-        match = _LINE.match(line)
-        if match:
-            try:
-                rows.append((match["metric"], dict(_LABEL.findall(match["labels"])), float(match["value"])))
-            except ValueError:
-                pass
-    return rows
+RECORD = ADMIN_DIR / "lastseen.json"
 
 
 class Tracker:
@@ -64,6 +49,52 @@ class Tracker:
         self._active: set[str] = set()
         self._sampled = 0.0
         self._awg: dict[str, float] = {}
+        self._saved: str | None = None
+        self._load()
+
+    def _load(self) -> None:
+        """The record of the last run. Anything that is not a name and a time is ignored."""
+        try:
+            data = json.loads(RECORD.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+        for key, target in (("seen", self._seen), ("flag", self._flag)):
+            entries = data.get(key)
+            if isinstance(entries, dict):
+                target.update({k: float(v) for k, v in entries.items() if isinstance(k, str) and number(v)})
+        earlier = data.get("earlier")
+        if isinstance(earlier, list):
+            self._earlier |= {k for k in earlier if isinstance(k, str)}
+        self._saved = self._dump()
+
+    def _dump(self) -> str:
+        return json.dumps({"seen": self._seen, "flag": self._flag, "earlier": sorted(self._earlier)},
+                          sort_keys=True)
+
+    def _save(self, known: set[str] | None = None) -> None:
+        """Called with the lock held. Written only when it changed, by temp file and rename, mode 600.
+        `known`, when given, is the users that exist: the others are dropped."""
+        if known is not None:
+            for table in (self._seen, self._flag):
+                for user in [u for u in table if u not in known]:
+                    del table[user]
+            self._earlier &= known
+        text = self._dump()
+        if text == self._saved:
+            return
+        try:
+            ADMIN_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = RECORD.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.replace(tmp, RECORD)
+            self._saved = text
+        except OSError:
+            log.warning("could not write the last-seen record")
 
     def forget(self, user: str) -> None:
         """A user was created, revoked or regenerated: what the exporters hold under
@@ -77,6 +108,7 @@ class Tracker:
             for key in [k for k in self._counts if k[1] == user]:
                 del self._counts[key]
             self._fresh.add(user)
+            self._save()
 
     def sample(self) -> None:
         now = time.time()
@@ -89,7 +121,7 @@ class Tracker:
             previous = dict(self._counts)
             fresh = set(self._fresh)
         for source, (service, port, prefix) in SOURCES.items():
-            rows = _scrape(service, port)
+            rows = metrics.fetch(service, port)
             if rows is None:
                 continue
             for metric, labels, value in rows:
@@ -107,11 +139,12 @@ class Tracker:
                     elif before is None and value > 0 and user not in fresh:
                         earlier.add(user)
         awg = {}
-        rows = _scrape(*AWG)
+        rows = metrics.fetch(*AWG)
         if rows is not None:
             for metric, labels, value in rows:
                 if metric == "amneziawg_peer_latest_handshake_seconds" and labels.get("name") and value > 0:
                     awg[labels["name"]] = value
+        known = {u.id for u in list_users()}  # after the scrape: a user made meanwhile is not dropped
         with self._lock:
             for key, value in counts.items():
                 self._counts[key] = value
@@ -124,6 +157,7 @@ class Tracker:
             self._active = active
             self._awg = awg
             self._sampled = now
+            self._save(known)
 
     def refresh(self) -> None:
         if time.time() - self._sampled > FRESH_SECONDS:

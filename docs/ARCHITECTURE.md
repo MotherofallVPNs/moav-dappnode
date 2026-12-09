@@ -43,7 +43,7 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 
 Each service is reachable inside DappNode's network as `<service>.moav.public.dappnode`, and every service also gets a bare name (`<service>`) on the network all packages share. That is why each service key starts with `moav-`: a bare `admin`, `xray` or `exporters` could collide with another package's service. The main service keeps the short alias `moav.public.dappnode`. The admin page is never published to the internet: every published port is forwarded by UPnP.
 
-Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. `moav-telemt` adds `NET_BIND_SERVICE` and nothing else, the allowance the roadmap gives; it binds 993 without it. `moav-wstunnel` adds nothing. The reasons, and why 4443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
+Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. `moav-telemt` and `moav-wstunnel` add nothing (telemt asked for `NET_BIND_SERVICE` until 0.4.0 and did not need it). The reasons, and why 4443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
 
 ### Volumes
 
@@ -95,7 +95,7 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 
 ## Control plane status
 
-**Phases 1 and 2 of [DESIGN-control-plane.md](DESIGN-control-plane.md) are built** (version 0.4.0). [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) says where it lives and what the protocol services expect of a config.
+**All three phases of [DESIGN-control-plane.md](DESIGN-control-plane.md) are built** (version 0.5.0). [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) says where it lives and what the protocol services expect of a config.
 
 | Part | State |
 |---|---|
@@ -105,11 +105,11 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 | Setup wizard | **Read.** The seven toggles, the Reality target, the telemt front domain and the user count are read from `moav-admin`'s environment at every start |
 | Admin password: made on first start, stored as a hash, handed over once through `data-send`; the admin URL at every start | **Built** |
 | Admin UI on 8443, never published: login, overview, users, each user's bundle (`moav://` link and QR, per-protocol files, client guide), rendered on demand in memory | **Built** |
-| Public address for the bundles | **Built.** DappNode's global `PUBLIC_IP`, through the manifest's `globalEnvs` |
+| Public address for the bundles | **Built.** DappNode's global `PUBLIC_IP`, or `HOSTNAME` if the owner picks it (`state/admin/settings.json`), through the manifest's `globalEnvs` |
 | Reload without Docker access | **Built.** A watcher in each protocol service; `awg syncconf` for AmneziaWG |
 | Protocol toggles | **Built.** A protocol that is off has its config removed and its service idles |
 | Create (one or a batch), revoke, regenerate users; `INITIAL_USERS` raised after install; last seen from the metrics | **Built**, phase 2 |
-| Status page with the AmneziaWG peer list, password rotation, IP or host name, UPnP and CGNAT warning | Phase 3. Not built |
+| Status page (enabled, configured, listening, serving, last restart per protocol; AmneziaWG peers; telemt live), password rotation, IP or host name, reachability check with UPnP and CGNAT warning | **Built**, phase 3 |
 
 What comes from MoaV, by checksum: its libraries (`keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`), `generate-user.sh`, the sing-box and Xray config templates, and the stylesheet of its admin page. Its `bootstrap.sh` and `user-add.sh` are not reused: the reconcile does their work without Docker or host paths, in the same order.
 

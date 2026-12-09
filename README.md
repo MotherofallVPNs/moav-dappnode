@@ -101,7 +101,7 @@ Verified on a test node: every protocol in `moav` passes traffic with egress iso
 
 Open, in order of weight:
 
-- **Control plane for `moav`: phases 1 and 2 are built** (version 0.4.0): keys, configs, reload without Docker access, the admin password through `data-send`, and a UI that creates, revokes and regenerates users, shows when each was last seen and gives each user's bundle. Still to come: the status page, password rotation, the choice between IP and host name and the UPnP and CGNAT warning (phase 3). [docs/DESIGN-control-plane.md](docs/DESIGN-control-plane.md).
+- **Control plane for `moav`: done** (version 0.5.0, all three phases): keys, configs, reload without Docker access, the admin password through `data-send` (and a change-password form), a UI that creates, revokes and regenerates users and gives each user's bundle with the IP or the host name, a status page per protocol, and a reachability check that warns about UPnP and CGNAT. [docs/DESIGN-control-plane.md](docs/DESIGN-control-plane.md). What remains is publishing.
 - **Publishing.** Registry name (`public.dappnode.eth` proposed), signing key, and the DAppStore listing, with DappNode. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
 - **UDP egress isolation through sing-box** needs a capability the `moav-singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
 - **Reality is on 4443, not 443**, because DappNode's HTTPS package holds 443. The bundles carry 4443. The ports are constants of the package: a package cannot learn a remapped host port.

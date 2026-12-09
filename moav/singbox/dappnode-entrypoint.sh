@@ -97,6 +97,13 @@ fi
 # it does on `docker stop`.
 GENERATION_FILE=/configs/.generation
 WATCH_SECONDS=5
+# Why this service last stopped itself, for the status page: `moav-admin` reads
+# the `status` volume, read-only. One line, "<epoch> <reason>", fixed text with
+# no key and no name in it. A failed write is ignored; it must not stop the stop.
+STATUS_FILE=/var/lib/moav-status/moav-singbox.restart
+note_restart() {
+    { printf '%s %s\n' "$(date +%s)" "$1" > "$STATUS_FILE.tmp" && mv -f "$STATUS_FILE.tmp" "$STATUS_FILE"; } 2>/dev/null || true
+}
 generation_now() { cat "$GENERATION_FILE" 2>/dev/null || true; }
 config_sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || true; }
 watch_generation() {
@@ -106,6 +113,7 @@ watch_generation() {
         [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
         if [ "$(config_sum "$SOURCE_CONFIG")" != "$START_SUM" ]; then
             log "the config changed; stopping so that Docker starts this service again on the new one"
+            note_restart "the config changed"
             kill -TERM 1
             return 0
         fi

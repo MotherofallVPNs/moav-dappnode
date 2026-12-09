@@ -32,11 +32,11 @@ PORTS = {
     "moav-exporters": [],
 }
 # docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE. Phase 3 adds
-# NET_ADMIN and the tun device, for AmneziaWG and for nothing else. `moav-telemt`
-# is the one service that asks for NET_BIND_SERVICE; it binds 993 without it,
-# see README, "Capabilities".
+# NET_ADMIN and the tun device, for AmneziaWG and for nothing else. No service
+# asks for NET_BIND_SERVICE: telemt binds 993 as uid 2000 without it, see README,
+# "Capabilities".
 CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
-CAP_ADD = {"moav-awg": ["NET_ADMIN"], "moav-telemt": ["NET_BIND_SERVICE"]}
+CAP_ADD = {"moav-awg": ["NET_ADMIN"]}
 DEVICES = {"moav-awg": ["/dev/net/tun:/dev/net/tun"]}
 # Who each service runs as. The Xray and AmneziaWG exporters run as nobody; the
 # sing-box exporter runs inside `singbox`, as that container's user. `awg` is
@@ -553,8 +553,8 @@ def check_wstunnel(compose):
     # No capability, no device, and only the configs volume, read-only.
     check(not spec.get("cap_add") and not spec.get("devices"), "services.moav-wstunnel: no cap_add and no devices; 8080 is not a privileged port")
     check(
-        mounts(spec) == {"/configs": ("configs", True)},
-        "services.moav-wstunnel: mounts the configs volume read-only and nothing else",
+        mounts(spec) == {"/configs": ("configs", True), STATUS_DIR: ("status", False)},
+        "services.moav-wstunnel: mounts the configs volume read-only, the status volume, and nothing else",
     )
     check(
         not re.search(r"^\s*ENV\b.*\bWSTUNNEL_\w+=", dockerfile(compose, "moav-wstunnel"), flags=re.M),
@@ -637,8 +637,9 @@ def check_awg(compose):
     )
     shown = re.findall(r"\bawg (show\w*)([^|\n]*)", code)
     check(
-        shown == [("show", ' "$INTERFACE" 2>/dev/null ')],
-        "awg: the entrypoint may read the interface with `awg show \"$INTERFACE\"` only, and only through the filter",
+        shown == [("show", ' "$INTERFACE" 2>/dev/null '), ("show", ' "$INTERFACE" peers 2>/dev/null)" ')],
+        "awg: the entrypoint may read the interface with `awg show \"$INTERFACE\"` through the filter, and "
+        "with `awg show \"$INTERFACE\" peers` (public keys only, for the re-pin) and no other way",
     )
     kept = re.search(r"/\^  \(([a-z |]+)\): /", code)
     check(
@@ -775,6 +776,48 @@ def check_docs(files):
               f"{path.relative_to(PKG)}: a stub marker is left in a built control plane")
 
 
+STATUS_DIR = "/var/lib/moav-status"
+
+
+def check_status_plane(compose, manifest):
+    """Phase 3 of docs/DESIGN-control-plane.md: status, rotation, address choice, reachability."""
+    services = compose["services"]
+    check(mounts(services[MAIN_SERVICE]).get(STATUS_DIR) == ("status", True), "moav-admin: the status volume must be mounted read-only")
+    for service in ("moav-singbox", "moav-xray", "moav-telemt", "moav-wstunnel"):
+        check(mounts(services[service]).get(STATUS_DIR) == ("status", False), f"{service}: the status volume must be mounted writable")
+        text = (PKG / service.removeprefix("moav-") / "dappnode-entrypoint.sh").read_text()
+        code = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+        check(f"STATUS_FILE={STATUS_DIR}/{service}.restart" in code, f"{service}: the watcher must write why it stops to the status volume")
+        stops = len(re.findall(r"^\s*kill -TERM 1$", code, re.M))
+        notes = len(re.findall(r"^\s*note_restart \"", code, re.M))
+        check(stops >= 1 and stops == notes, f"{service}: every stop by the watcher must say why (note_restart before kill -TERM 1)")
+        check(f"{STATUS_DIR}" in dockerfile(compose, service), f"{service}: the image must own {STATUS_DIR} for uid 2000")
+    check(not services["moav-telemt"].get("cap_add"), "moav-telemt: no cap_add; 993 binds as uid 2000")
+    check(STATUS_DIR in dockerfile(compose, MAIN_SERVICE), f"{MAIN_SERVICE}: the image must own {STATUS_DIR} for uid 2000")
+
+    envs = {e for g in manifest.get("globalEnvs", []) if g.get("services") == [MAIN_SERVICE] for e in g.get("envs", [])}
+    check({"PUBLIC_IP", "HOSTNAME", "UPNP_AVAILABLE", "NO_NAT_LOOPBACK"} <= envs,
+          "globalEnvs must give moav-admin PUBLIC_IP, HOSTNAME, UPNP_AVAILABLE and NO_NAT_LOOPBACK")
+
+    awg = re.sub(r"^\s*#.*$", "", (PKG / "awg" / "dappnode-entrypoint.sh").read_text(), flags=re.M)
+    check(re.search(r"^\s*repin_peers$", awg, re.M), "awg: the watcher must re-pin the peer list if the interface was recreated")
+    check("ip_forward" in awg and "IP_FORWARD_FILE" in awg, "awg: must publish ip_forward for the status page")
+    stops = len(re.findall(r"^\s*kill -TERM 1$", awg, re.M))
+    notes = len(re.findall(r"^\s*note_restart \"", awg, re.M))
+    check(stops >= 1 and notes >= stops, "awg: every stop must say why (note_restart)")
+
+    app = PKG / "admin" / "app"
+    main = (app / "main.py").read_text()
+    for route in ('"/status"', '"/settings"', '"/api/admin/password"', '"/api/settings"', '"/api/reachability/check"'):
+        check(route in main, f"admin/app/main.py: the route {route} is missing")
+    rotate = (app / "rotate.py").read_text()
+    check("data_send(\"admin-password\"" in rotate and "write_password_hash" in rotate,
+          "rotate.py: a rotation must store the hash and send admin-password again")
+    check("data_send(\"reachability\"" in (app / "reach.py").read_text(), "reach.py: must send the reachability summary")
+    check("lastseen.json" in (app / "lastseen.py").read_text(), "lastseen.py: the last-seen record must persist")
+    check("settings.json" in (app / "settings.py").read_text(), "settings.py: the bundle host choice must persist in settings.json")
+
+
 def check_control_plane(compose, manifest):
     """Phase 1 of docs/DESIGN-control-plane.md: the admin service, the watchers, the hand-off."""
     # The compose file must stay small: DAPPMANAGER's limit, and the task's.
@@ -863,6 +906,7 @@ def main():
     check(len(uids) == len(set(uids)), "dashboard uids must be unique")
     check_docs(files)
     check_control_plane(compose, manifest)
+    check_status_plane(compose, manifest)
     check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
 
 
