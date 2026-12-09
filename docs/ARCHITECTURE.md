@@ -33,7 +33,7 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 
 | Service | What it runs | Runs as | Published ports | Inside DappNode only |
 |---|---|---|---|---|
-| `moav-admin` (main service) | **Stub.** A static placeholder page. Meant to become the control plane: keys, users, configs, the admin page | uid 2000 | none | `:80`, as `http://moav.public.dappnode` |
+| `moav-admin` (main service) | The control plane: makes the keys and users, renders every protocol's config to the `configs` volume, bumps `.generation`, hands the owner the admin URL and password through DAPPMANAGER's `data-send`, and serves the admin page (users, bundles, status, settings) | uid 2000 | none | `:8443`, as `http://moav.public.dappnode:8443` |
 | `moav-singbox` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter runs beside it | uid 2000 | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp | exporter on `:9102` |
 | `moav-xray` | Xray under MoaV's entrypoint: VLESS over XHTTP with Reality | uid 2000 | 2096/tcp | none |
 | `moav-telemt` | Telegram MTProxy (telemt, Fake-TLS) under MoaV's entrypoint. MoaV's telemt exporter runs beside it | uid 2000 | 993/tcp | exporter on `:9104` |

@@ -141,6 +141,5 @@ Still open:
 Marked `TODO(Shayan)` because they need a decision, not more code.
 
 - **TODO(Shayan): default upload limit.** Set to 5 Mbit/s, MoaV's own default. The roadmap fixes the capacity default (20) but not this one, and it depends on the target operator (DECISIONS, still open, Q2).
-- **TODO(Shayan): author contact.** The manifest's `author` has no email address. DappNode's format is `Name <email> (github url)`.
 - **TODO(Shayan): minimum DappNode version.** Set to `0.3.28`, the core version the source research was done against. Lower it once an older core is known to work.
-- **Registry.** `public.dappnode.eth` is proposed and waiting on DappNode (DECISIONS, section 9). A change to `dnp.dappnode.eth` shortens every alias in `prometheus-targets.json` and the dashboard uid.
+- **Registry.** `public.dappnode.eth` is proposed; DappNode has yet to be asked (DECISIONS, section 9). A change to `dnp.dappnode.eth` shortens every alias in `prometheus-targets.json` and the dashboard uid.

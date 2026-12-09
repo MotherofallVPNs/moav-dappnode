@@ -137,6 +137,6 @@ Not checked:
 Marked `TODO(Shayan)` because they need a decision, not more code.
 
 - **TODO(Shayan): default limits.** 40 Mbit/s and 50 clients are Conduit's own defaults, chosen for a home line. MoaV uses 200 and 100. Depends on the target operator (DECISIONS, still open, Q2), as with Snowflake.
-- **TODO(Shayan): author contact, minimum DappNode version.** As in `moav-snowflake`: no email in `author`, `0.3.28` carried over. The licence is settled: MIT, with the LICENSE file at the repo root.
+- **TODO(Shayan): minimum DappNode version.** `0.3.28` carried over from the research, not tested as a lower bound. Author contact (`info@moav.sh`) and the licence (MIT, LICENSE at the repo root) are settled.
 - **No `notInstalledPackages`.** DappNode has no stock Conduit package, so nothing is replaced. Two copies of this package cannot run on one node anyway.
 - **Registry.** `public.dappnode.eth` is proposed and waiting on DappNode (DECISIONS, section 9).
