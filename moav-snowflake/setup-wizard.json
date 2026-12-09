@@ -1,0 +1,31 @@
+{
+  "version": "2",
+  "fields": [
+    {
+      "id": "SNOWFLAKE_CAPACITY",
+      "target": {
+        "type": "environment",
+        "name": "SNOWFLAKE_CAPACITY",
+        "service": "snowflake-proxy"
+      },
+      "title": "Maximum clients",
+      "description": "How many people can use your proxy at the same time. The default is 20 and the maximum is 32.\n\nThe package opens 64 UDP ports (28000 to 28063) and each client needs about two of them, which is where the maximum comes from.",
+      "required": true,
+      "pattern": "^([1-9]|[12][0-9]|3[0-2])$",
+      "patternErrorMessage": "Enter a whole number from 1 to 32"
+    },
+    {
+      "id": "SNOWFLAKE_BANDWIDTH",
+      "target": {
+        "type": "environment",
+        "name": "SNOWFLAKE_BANDWIDTH",
+        "service": "snowflake-proxy"
+      },
+      "title": "Upload limit (Mbit/s)",
+      "description": "The most upload bandwidth Snowflake may use, in Mbit/s. The default is 5. Enter 0 for no limit.\n\nThe limit applies to this package only. Your validators, nodes and other packages are not slowed down.\n\nIf the limit cannot be installed on your machine, the proxy stops and says so in its logs instead of running without a limit.",
+      "required": true,
+      "pattern": "^(0|[1-9][0-9]{0,3})(\\.[0-9]{1,2})?$",
+      "patternErrorMessage": "Enter a number such as 5 or 2.5, or 0 for no limit"
+    }
+  ]
+}

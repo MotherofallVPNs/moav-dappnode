@@ -1,0 +1,44 @@
+version: "3.5"
+services:
+  conduit-relay:
+    build:
+      context: relay
+      args:
+        CONDUIT_VERSION: release-cli-2.1.0
+    image: conduit-relay.moav-conduit.public.dappnode.eth:0.1.0
+    restart: unless-stopped
+    environment:
+      CONDUIT_BANDWIDTH: "40"
+      CONDUIT_MAX_COMMON_CLIENTS: "50"
+    volumes:
+      - data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+  conduit-exporter:
+    build:
+      context: exporter
+    image: conduit-exporter.moav-conduit.public.dappnode.eth:0.1.0
+    restart: unless-stopped
+    environment:
+      CONDUIT_METRICS_URL: http://conduit-relay.moav-conduit.public.dappnode:9090/metrics
+    volumes:
+      - exporter_state:/var/lib/conduit-exporter
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+volumes:
+  data: {}
+  exporter_state: {}
