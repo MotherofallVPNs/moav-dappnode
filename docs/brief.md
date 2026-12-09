@@ -417,7 +417,7 @@ Nothing MoaV needs in domainless mode requires core status. The integration is c
 
 ### G.4 Questions for the DappNode team
 
-**Status:** questions 1, 3, 4, 5, 7, 8 and 10 are answered in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Question 9 is decided (replace, not PRs). What still goes to DappNode is in [DAPPNODE-OUTREACH.md](DAPPNODE-OUTREACH.md): registry and signing key, store policy, retiring their Snowflake package. The original list is kept below for the record.
+**Status:** questions 1, 3, 4, 5, 7, 8 and 10 are answered in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md). Question 9 is decided (replace, not PRs). What still goes to DappNode is in [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md): registry and signing key, store policy, retiring their Snowflake package. The original list is kept below for the record.
 
 1. Registry: would they accept `moav.dnp.dappnode.eth`, or should we use `public.dappnode.eth`? Can our signing key be added to the trusted list so installs show no warning?
 2. Is a circumvention proxy that exits user traffic from the operator's IP acceptable in the DAppStore? Any policy or required disclaimer wording?

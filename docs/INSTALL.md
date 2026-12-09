@@ -30,12 +30,14 @@ moav/scripts/validate.py                     # needs PyYAML
 moav/scripts/gen-dms-dashboards.py --check   # the committed dashboards match MoaV
 ```
 
-Then copy the package to the node and run the install script there, as root:
+Then copy the repo to the node and run the shared install script there, as root, naming the package (`moav`, `moav-snowflake` or `moav-conduit`):
 
 ```bash
-rsync -a --delete moav/ root@<node>:/root/moav-build/
-ssh root@<node> /root/moav-build/scripts/dev-install.sh
+rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav
 ```
+
+The script also places the package's avatar where DAPPMANAGER looks for a locally stored one, so a development install shows its icon in the UI like a release would.
 
 Nothing is uploaded to IPFS and nothing is published. What `dev-install.sh` does:
 

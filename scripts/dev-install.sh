@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Build this package and install it on a DappNode without IPFS.
+# Build one package of this repo and install it on a DappNode without IPFS.
 #
-# Run it ON the node, as root, from a copy of this package directory:
+# Run it ON the node, as root, from a copy of the repo:
 #
-#   rsync -a --delete moav-conduit/ root@<node>:/root/moav-conduit-build/
-#   ssh root@<node> /root/moav-conduit-build/scripts/dev-install.sh
+#   rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+#   ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav-snowflake
+#
+# The one argument is the package directory: moav, moav-snowflake or
+# moav-conduit. The same script serves all three.
 #
 # It uses DAPPMANAGER's own development path (`packageInstallDev`, 0.2.128 and
 # later): the images are built here, handed over as one `docker save` tarball
@@ -12,12 +15,16 @@
 # IPFS and nothing is published. The package shows up under "My custom
 # packages". Run it again to replace an installed build; volumes are kept.
 #
-# The same script as the `moav` package's. /rpc takes 100 kB at most, and the
-# manifest carries the dashboard. This package's request is about 60 kB and
-# goes to /rpc; one over the limit would go to POST /mcp, the MCP tool
+# /rpc takes 100 kB at most, and the manifest carries the dashboards. A request
+# over that goes to POST /mcp, which runs the same install as the MCP tool
 # `dappnode_install_dev_package`. DAPPMANAGER lists that tool only while
 # "mutating MCP tools" are allowed on the node. If they are not, this script
 # allows them for the one call and puts the setting back.
+#
+# A release installed from IPFS brings its avatar with it; the development
+# path does not. So after the install the package's avatar.png is copied to
+# where DAPPMANAGER looks for a locally stored avatar, and the package shows
+# its icon in the UI like any other. Best effort: a failure here is a warning.
 #
 # Every endpoint wants an admin browser session. Root on the node can mint one
 # from the sessions secret in DNCORE, so no password is asked for. The cookie
@@ -27,12 +34,19 @@
 # Needs docker (with compose and buildx), curl and python3 on the node.
 set -euo pipefail
 
-PKG="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DAPPMANAGER="DAppNodeCore-dappmanager.dnp.dappnode.eth"
+# Where DAPPMANAGER keeps the avatars of installed non-core packages
+# (DNP_DAPPMANAGER packages/params: avatarStaticDir = <REPO_DIR>/avatars).
+AVATAR_DIR="/usr/src/app/dnp_repo/avatars"
 SESSION_SECONDS=900
 
 log() { echo "[dev-install] $*"; }
 die() { echo "[dev-install] ERROR: $*" >&2; exit 1; }
+
+[ "$#" -eq 1 ] || die "usage: $0 <package-dir>   (moav | moav-snowflake | moav-conduit)"
+PKG="$(cd "$REPO/$1" 2>/dev/null && pwd)" || die "no package directory '$1' in $REPO"
+[ -f "$PKG/dappnode_package.json" ] || die "$PKG has no dappnode_package.json"
 
 [ "$(id -u)" = 0 ] || die "run as root on the DappNode host"
 for tool in docker curl python3; do
@@ -54,9 +68,10 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$PKG"
-mapfile -t IMAGES < <(python3 -I scripts/dev-release.py --images)
+DNP_NAME="$(python3 -I -c 'import json; print(json.load(open("dappnode_package.json"))["name"])')"
+mapfile -t IMAGES < <(python3 -I "$REPO/scripts/dev-release.py" --images)
 
-log "building ${#IMAGES[@]} images"
+log "building ${#IMAGES[@]} images for $DNP_NAME"
 docker compose build
 
 # One tarball with every service image, tagged <service>.<dnpName>:<version>.
@@ -92,13 +107,13 @@ log "uploading $(du -h "$WORK/images.tar" | cut -f1) to $API/upload"
 FILE_ID="$(api --fail-with-body --form "file=@$WORK/images.tar" "$API/upload")"
 [[ "$FILE_ID" =~ ^[A-Za-z0-9_-]+$ ]] || die "unexpected answer from /upload: $FILE_ID"
 
-TRANSPORT="$(python3 -I scripts/dev-release.py --transport "$FILE_ID")"
+TRANSPORT="$(python3 -I "$REPO/scripts/dev-release.py" --transport "$FILE_ID")"
 if [ "$TRANSPORT" = rpc ]; then
-    python3 -I scripts/dev-release.py "$FILE_ID" > "$WORK/request.json"
+    python3 -I "$REPO/scripts/dev-release.py" "$FILE_ID" > "$WORK/request.json"
     log "installing (packageInstallDev, through /rpc)"
     rpc "@$WORK/request.json" > "$WORK/response.json"
 else
-    python3 -I scripts/dev-release.py --mcp "$FILE_ID" > "$WORK/request.json"
+    python3 -I "$REPO/scripts/dev-release.py" --mcp "$FILE_ID" > "$WORK/request.json"
     log "the request is $(wc -c < "$WORK/request.json") bytes, over the limit of /rpc; installing through /mcp"
     MUTATING="$(rpc '{"method":"mcpApiKeyGet","params":[]}' \
         | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["result"]["mutatingToolsEnabled"])')"
@@ -133,6 +148,19 @@ for answer in answers:
         sys.exit("[dev-install] ERROR: " + " ".join(part.get("text", "") for part in result.get("content", [])))
 PY
 
+# The avatar, so the package has its icon in the UI (see the header).
+AVATAR="$(ls "$PKG"/avatar*.png 2>/dev/null | head -1 || true)"
+if [ -n "$AVATAR" ]; then
+    # `docker cp` keeps the source file's owner and mode; make it a plain
+    # world-readable file like the ones DAPPMANAGER downloads itself.
+    if docker exec "$DAPPMANAGER" mkdir -p "$AVATAR_DIR" \
+       && docker cp "$AVATAR" "$DAPPMANAGER:$AVATAR_DIR/$DNP_NAME.png" \
+       && docker exec "$DAPPMANAGER" sh -c "chown root:root '$AVATAR_DIR/$DNP_NAME.png' && chmod 644 '$AVATAR_DIR/$DNP_NAME.png'"; then
+        log "avatar placed at $AVATAR_DIR/$DNP_NAME.png"
+    else
+        log "WARNING: could not place the avatar; the package installs without an icon"
+    fi
+fi
+
 log "installed; containers:"
-docker ps --filter "label=dappnode.dnp.dnpName=$(python3 -I -c 'import json; print(json.load(open("dappnode_package.json"))["name"])')" \
-    --format '  {{.Names}}  {{.Status}}'
+docker ps --filter "label=dappnode.dnp.dnpName=$DNP_NAME" --format '  {{.Names}}  {{.Status}}'
