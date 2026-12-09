@@ -22,11 +22,11 @@ moav-snowflake/
 ├── exporter/
 │   └── Dockerfile
 └── scripts/
-    ├── dev-install.sh                 build and install on a node, no IPFS
-    ├── dev-release.py                 builds the install request for it
     ├── validate.py                    offline checks
     └── gen-dms-dashboard.py           derives the dashboard from MoaV's
 ```
+
+The install tooling (`dev-install.sh`, `dev-release.py`) is shared by the three packages and lives in the repo's top-level [`scripts/`](../scripts/).
 
 The release files sit in the package root because DappNode only looks there. DAPPMANAGER and the SDK match files by name in that one directory and silently leave out anything in a subfolder, so there is no `grafana/` or `docs/` directory.
 
@@ -89,14 +89,14 @@ Running it joins the real Snowflake network: the proxy registers with Tor's brok
 
 On Docker Desktop the upload limiter cannot be installed (its kernel has no `ifb` module), and the proxy refuses to start with a limit set. That is MoaV's fail-closed behaviour. Set `SNOWFLAKE_BANDWIDTH` to `"0"` in an override file to run it there.
 
-Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on a node with the same script as the `moav` package:
+Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on a node with the shared script, naming this package:
 
 ```bash
-rsync -a --delete moav-snowflake/ root@<node>:/root/moav-snowflake-build/
-ssh root@<node> /root/moav-snowflake-build/scripts/dev-install.sh
+rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav-snowflake
 ```
 
-`dev-release.py` here differs from the core package's in one thing: this package has no disclaimer (it relays into Tor and is not an exit), so a missing `disclaimer.md` is allowed. The request is about 38 kB and goes to `/rpc`; the `/mcp` fallback is kept for a larger one. DMS reads the scrape targets only when the package version changes, so bump `version` in the manifest and the two image tags in the compose after touching `prometheus-targets.json`.
+This package has no disclaimer (it relays into Tor and is not an exit), and `dev-release.py` allows that. The request is about 38 kB and goes to `/rpc`; the `/mcp` fallback is kept for a larger one. DMS reads the scrape targets only when the package version changes, so bump `version` in the manifest and the two image tags in the compose after touching `prometheus-targets.json`.
 
 ## Checked so far
 

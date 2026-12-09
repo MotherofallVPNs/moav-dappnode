@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Build the request for DAPPMANAGER's IPFS-free install, `packageInstallDev`.
 
+Run from inside a package directory (dev-install.sh does the cd). The same
+script serves moav, moav-snowflake and moav-conduit.
+
 A release fetched from IPFS has its extra files folded into the manifest by
 DAPPMANAGER (`joinFilesInManifest` in packages/installer): the disclaimer, the
 getting-started text, the Prometheus targets and the Grafana dashboards. The DMS
@@ -12,10 +15,10 @@ monitoring. This script does the folding, with the same file patterns and the
 same field shapes, and prints the request body.
 
 There are two ways in, and the same call behind both. `POST /rpc` takes 100 kB
-at most, and the dashboards alone are close to that. `POST /mcp` takes far
+at most, and the dashboards alone can be close to that. `POST /mcp` takes far
 more; there the call is the MCP tool `dappnode_install_dev_package`.
 
-Stdlib only. Used by dev-install.sh; see ../README.md, "Install on a node".
+Stdlib only. Used by dev-install.sh; see docs/INSTALL.md.
 
     dev-release.py <imageFileId>               the /rpc body; fails if over its limit
     dev-release.py --mcp <imageFileId>         the /mcp body
@@ -28,7 +31,8 @@ import re
 import sys
 from pathlib import Path
 
-PKG = Path(__file__).resolve().parent.parent
+# The package is the current directory: dev-install.sh changes into it first.
+PKG = Path.cwd()
 # DNP_DAPPMANAGER packages/dappmanager/src/api/startHttpApi.ts: /rpc is parsed
 # with body-parser's default limit, /mcp with one image-upload chunk (1 MiB as
 # base64) plus 256 kB.
@@ -48,18 +52,25 @@ PATTERNS = {
 }
 
 
-def find(file_id, multiple=False):
+def find(file_id, multiple=False, optional=False):
     names = sorted(p.name for p in PKG.iterdir() if p.is_file() and re.search(PATTERNS[file_id], p.name))
     if multiple:
         return [PKG / n for n in names]
+    if optional and not names:
+        return None
     if len(names) != 1:
         sys.exit(f"dev-release: expected one {file_id} file in {PKG}, found {names}")
     return PKG / names[0]
 
 
 def release_manifest():
+    if not (PKG / "dappnode_package.json").is_file():
+        sys.exit(f"dev-release: {PKG} is not a package directory (no dappnode_package.json)")
     manifest = json.loads(find("manifest").read_text())
-    manifest["disclaimer"] = {"message": find("disclaimer").read_text()}
+    # The relay packages are not an exit and ship no disclaimer; moav does.
+    disclaimer = find("disclaimer", optional=True)
+    if disclaimer:
+        manifest["disclaimer"] = {"message": disclaimer.read_text()}
     manifest["gettingStarted"] = find("gettingStarted").read_text()
     manifest["prometheusTargets"] = json.loads(find("prometheusTargets").read_text())
     dashboards = [json.loads(p.read_text()) for p in find("grafanaDashboards", multiple=True)]
