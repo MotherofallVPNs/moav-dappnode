@@ -2,7 +2,7 @@
 
 DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the services of Phase 3.
 
-**State: 0.3.0, control plane phase 1, installed on the test node. A fresh install needs no hand-written config: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, and sends the owner the admin page's address and password through DAPPMANAGER. The owner opens a user's bundle on that page. Creating and revoking users from the page is phase 2 ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)).**
+**State: 0.4.0, control plane phase 2, installed on the test node. A fresh install needs no hand-written config: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, and sends the owner the admin page's address and password through DAPPMANAGER. The owner creates, revokes and regenerates users on that page, with when each was last seen, and opens a user's bundle there. What is left is phase 3: the status page, password rotation, IP or host name, and the UPnP and CGNAT warning ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)).**
 
 ## Layout
 
@@ -24,9 +24,9 @@ moav/
 │   ├── Dockerfile                     MoaV's scripts and templates by SHA, the Reality port patch
 │   ├── requirements.txt               hashed
 │   ├── entrypoint.sh
-│   ├── bin/reconcile.sh               identity, users, one config per enabled protocol, .generation
+│   ├── bin/reconcile.sh               identity, users (create, revoke, regenerate, INITIAL_USERS), one config per enabled protocol, .generation
 │   ├── bin/wg                         the two `wg` calls MoaV's key helpers make
-│   └── app/                           auth, DAPPMANAGER data-send, users, bundles, status, templates
+│   └── app/                           auth, DAPPMANAGER data-send, users, last seen, bundles, status, templates
 ├── singbox/
 │   ├── Dockerfile
 │   ├── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the Clash API, starts the exporter
@@ -358,6 +358,20 @@ Observations about MoaV, not this package:
 - `docker inspect`: `moav-admin` runs as 2000:2000 with `cap_drop: ALL`, 192 MB and half a CPU; no new capabilities anywhere.
 
 Not covered: the Telegram app itself, a client on a phone, UDP for Shadowsocks-2022, and a second fresh install on a node with UPnP.
+
+### Control plane, phase 2 (0.4.0, on the test node)
+
+Checked on top of phase 1's install (`user01` came through the upgrade with its state), with the clients run from this machine in Docker, so that the exit address could be compared with the node's. Every client was built from the files of a bundle the admin page produced.
+
+- **Create.** `POST /api/users` with `alice` made her in about two seconds: one reconcile, one new generation. Reality, Shadowsocks-2022, XHTTP, AmneziaWG, AmneziaWG over wstunnel and the Telegram proxy (a hand-made Fake-TLS client with her secret; resPQ from data centres 2 and 4, and the server's reply carried her secret's HMAC) all passed, with the egress address equal to the node's. `user01` passed the same six before and after. Egress isolation held for `alice`: through Reality, Shadowsocks-2022 and XHTTP, nine internal targets (DAPPMANAGER on both networks, `moav-admin`, `my.dappnode`, the metadata address, the node's private addresses) got no answer while a public site loaded; through AmneziaWG, direct and inside wstunnel, seven internal addresses got none while a public one answered. A duplicate name (also with another case) is 409, a bad name or count 400, no password 401, and a change without `X-Moav-Admin: 1` 403.
+- **Revoke.** Before: `awg show` listed two peers and `moav-awg` had started at one time with zero restarts. After `DELETE /api/users/alice`: one peer, the same start time, zero restarts, and the log line "the peers were updated on the running interface". `moav-singbox`, `moav-xray` and `moav-telemt` each logged "the config changed; stopping" once and came back. With her old bundle, Reality, Shadowsocks-2022, XHTTP, AmneziaWG, AmneziaWG over wstunnel and the Telegram proxy all failed, in the same run in which `user01` passed all six. Her state was in `state/revoked/alice-<timestamp>` (mode 700), not in `state/users/`, and her bundle page was 404.
+- **Regenerate.** `POST /api/users/user01/regenerate`: the new bundle passed all six; the old bundle failed on all six. `user01` kept its AmneziaWG address, and `moav-awg` was not restarted.
+- **Batch.** `{"name":"team","count":3}` made `team-1` to `team-3` with one reconcile ("created 3 user(s)", one new generation); doing it again with 2 made `team-4` and `team-5`. All five were revoked afterwards, one call each. A new user is given the next free AmneziaWG address after the ones already held, never one still to be added for someone else.
+- **`INITIAL_USERS`.** Raised from 1 to 3 with `packageSetEnvironment` (which restarts `moav-admin`): the log said "created 2 user(s) up to INITIAL_USERS=3", and exactly `user02` and `user03` appeared, `user01` untouched. Lowered to 2: nothing created, nothing removed. After `user03` was revoked and the value set back to 3, a restart did not make it again.
+- **Last seen.** After traffic as `user02` the list showed "just now" with the active dot, while a user with no traffic since the restart showed "never". AmneziaWG's time is the exporter's latest handshake; sing-box and Xray have no time in their metrics, only a count and an active flag, so `moav-admin` notes when a count goes up; telemt's exporter has no per-user series. Held in memory only.
+- **No secret anywhere.** 52 values (every user's UUID, password and per-protocol secrets, including a revoked user's, the server's Reality, Shadowsocks, Snell, wstunnel and AmneziaWG keys, and the admin password) were searched for in the logs and the `docker inspect` output of all seven containers, DAPPMANAGER and DMS's Prometheus, in the four metrics endpoints, in the overview, users and revoke pages and the API, and in the command lines of `moav-admin`'s processes: no hit.
+
+Not covered: a phone client, the Telegram app itself, a session in a real browser (the pages were fetched, the page script was run against a stub of the DOM to check the requests it makes, and the same requests were made with `curl`), and two administrators changing users at once (changes are serialized by a lock in the app).
 
 ## To check on the test node
 

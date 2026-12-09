@@ -95,7 +95,7 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 
 ## Control plane status
 
-**Phase 1 of [DESIGN-control-plane.md](DESIGN-control-plane.md) is built** (version 0.3.0). [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) says where it lives and what the protocol services expect of a config.
+**Phases 1 and 2 of [DESIGN-control-plane.md](DESIGN-control-plane.md) are built** (version 0.4.0). [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) says where it lives and what the protocol services expect of a config.
 
 | Part | State |
 |---|---|
@@ -104,11 +104,11 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 | `moav-admin`: the reconcile (keys in `state/server/`, users, server configs, `.generation`), run at every start | **Built** |
 | Setup wizard | **Read.** The seven toggles, the Reality target, the telemt front domain and the user count are read from `moav-admin`'s environment at every start |
 | Admin password: made on first start, stored as a hash, handed over once through `data-send`; the admin URL at every start | **Built** |
-| Admin UI on 8443, never published: login, overview, users, each user's bundle (`moav://` link and QR, per-protocol files, client guide), rendered on demand in memory | **Built**, phase 1 scope |
+| Admin UI on 8443, never published: login, overview, users, each user's bundle (`moav://` link and QR, per-protocol files, client guide), rendered on demand in memory | **Built** |
 | Public address for the bundles | **Built.** DappNode's global `PUBLIC_IP`, through the manifest's `globalEnvs` |
 | Reload without Docker access | **Built.** A watcher in each protocol service; `awg syncconf` for AmneziaWG |
 | Protocol toggles | **Built.** A protocol that is off has its config removed and its service idles |
-| Create and revoke users, regenerate bundles, last-seen from the metrics | Phase 2. Not built |
+| Create (one or a batch), revoke, regenerate users; `INITIAL_USERS` raised after install; last seen from the metrics | **Built**, phase 2 |
 | Status page with the AmneziaWG peer list, password rotation, IP or host name, UPnP and CGNAT warning | Phase 3. Not built |
 
 What comes from MoaV, by checksum: its libraries (`keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`), `generate-user.sh`, the sing-box and Xray config templates, and the stylesheet of its admin page. Its `bootstrap.sh` and `user-add.sh` are not reused: the reconcile does their work without Docker or host paths, in the same order.
