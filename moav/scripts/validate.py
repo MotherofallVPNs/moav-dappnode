@@ -9,6 +9,7 @@ DAPPMANAGER's own validation on a node.
 Needs PyYAML. Run from anywhere:  moav/scripts/validate.py
 """
 
+import ast
 import json
 import re
 import sys
@@ -53,7 +54,7 @@ RUN_AS = {
 # Ports an image exposes on DappNode's network without publishing them on the
 # host: the admin page and the four exporters.
 INTERNAL_PORTS = {
-    "moav-admin": {("80", "tcp")},
+    "moav-admin": {("8443", "tcp")},
     "moav-singbox": {("9102", "tcp")},
     "moav-xray": set(),
     "moav-telemt": {("9104", "tcp")},
@@ -660,7 +661,7 @@ def check_awg(compose):
     # /tmp. DappNode has no tmpfs, so it is cleared before the next run; then
     # the pinned copy is written, then MoaV's entrypoint runs, as a child so
     # that a stop reaches it.
-    order = [code.find(step) for step in ("find /tmp -mindepth 1 -delete\n", '"$SOURCE_CONFIG" > "$PINNED_CONFIG"', "\n/entrypoint.sh &\n")]
+    order = [code.find(step) for step in ("find /tmp -mindepth 1 -delete\n", 'if ! pin_config "$PINNED_CONFIG"', "\n/entrypoint.sh &\n")]
     check(
         -1 not in order and order == sorted(order),
         "awg: the entrypoint must empty /tmp, then write the pinned config, then run MoaV's entrypoint",
@@ -767,9 +768,78 @@ def check_docs(files):
 
     control_plane = PKG / "CONTROL_PLANE.md"
     check(control_plane.is_file(), "CONTROL_PLANE.md is missing")
-    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s.removeprefix("moav-") / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
+    check("DESIGN-control-plane.md" in control_plane.read_text(), "CONTROL_PLANE.md must point at docs/DESIGN-control-plane.md")
+    for path in [PKG / s.removeprefix("moav-") / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
         text = path.read_text()
-        check("STUB(control-plane)" in text and "TODO(control-plane)" in text, f"{path.relative_to(PKG)}: the control-plane stub must stay marked")
+        check("STUB(control-plane)" not in text and "TODO(control-plane)" not in text,
+              f"{path.relative_to(PKG)}: a stub marker is left in a built control plane")
+
+
+def check_control_plane(compose, manifest):
+    """Phase 1 of docs/DESIGN-control-plane.md: the admin service, the watchers, the hand-off."""
+    # The compose file must stay small: DAPPMANAGER's limit, and the task's.
+    check((PKG / "docker-compose.yml").stat().st_size < 10 * 1024, "docker-compose.yml must stay under 10 KB")
+
+    admin = compose["services"][MAIN_SERVICE]
+    admin_mounts = mounts(admin)
+    check(admin_mounts.get("/state") == ("state", False), "moav-admin: /state must be the state volume, writable")
+    check(admin_mounts.get("/configs") == ("configs", False), "moav-admin: /configs must be the configs volume, writable")
+    check(admin_mounts.get("/var/lib/moav-awg") == ("awgmetrics", True),
+          "moav-admin: /var/lib/moav-awg must be the awgmetrics volume, read-only")
+    check(not admin.get("ports"), "moav-admin: the UI port is never published")
+
+    ui = manifest.get("links", {}).get("ui", "")
+    check(ui == "http://moav.public.dappnode:8443", "links.ui must be http://moav.public.dappnode:8443")
+    envs = {e for g in manifest.get("globalEnvs", []) if g.get("services") == [MAIN_SERVICE] for e in g.get("envs", [])}
+    check({"PUBLIC_IP", "HOSTNAME", "UPNP_AVAILABLE"} <= envs, "globalEnvs must give moav-admin PUBLIC_IP, HOSTNAME and UPNP_AVAILABLE")
+
+    # The wizard's toggles and values are read by the reconcile, from this service's environment.
+    expected = {"ENABLE_REALITY", "ENABLE_SS", "ENABLE_SNELL", "ENABLE_XHTTP", "ENABLE_AMNEZIAWG", "ENABLE_TELEMT",
+                "ENABLE_WSTUNNEL", "REALITY_TARGET", "TELEMT_TLS_DOMAIN", "INITIAL_USERS"}
+    reconcile = (PKG / "admin" / "bin" / "reconcile.sh").read_text()
+    for name in sorted(expected):
+        check(name in reconcile, f"admin/bin/reconcile.sh does not read {name}")
+    check(not re.search(r"^\s*set -[a-z]*x", reconcile, re.M), "admin/bin/reconcile.sh must not trace: it handles keys")
+
+    # Every config that is installed is whole when it appears, and the generation comes last.
+    check(reconcile.index("install_cfg \"$WORK/sing-box.json\"") < reconcile.index('mv -f "$tmp" "$CONFIGS/.generation"'),
+          "the reconcile must write .generation after the configs")
+
+    # A requirements file with a version and no hash is a pin that pip would not check.
+    requirements = (PKG / "admin" / "requirements.txt").read_text()
+    pinned = re.findall(r"^[A-Za-z0-9_.-]+==\S+", requirements, re.M)
+    hashed = re.findall(r"^[A-Za-z0-9_.-]+==\S+ \\\n\s+--hash=sha256:", requirements, re.M)
+    check(pinned and len(pinned) == len(hashed), "admin/requirements.txt: every requirement needs a hash")
+
+    # Nothing that holds a password may reach a log or the console.
+    for path in sorted((PKG / "admin" / "app").glob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            logging_call = name in {"debug", "info", "warning", "error", "exception", "critical", "print"}
+            if not logging_call:
+                continue
+            for arg in node.args[1:] if name != "print" else node.args:
+                names = {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
+                check(not (names & {"password", "pw", "secret", "stored"}),
+                      f"{path.name}:{node.lineno}: a log or print call is given a password")
+
+    # Every protocol container waits for the generation and watches it.
+    for service in PROTOCOL_SERVICES:
+        text = (PKG / service.removeprefix("moav-") / "dappnode-entrypoint.sh").read_text()
+        code = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+        check("GENERATION_FILE=/configs/.generation" in code, f"{service}: the entrypoint must read /configs/.generation")
+        check(re.search(r"^ready\(\) \{ .*\$GENERATION_FILE.* \}$", code, re.M),
+              f"{service}: the idle gate must wait for the generation file as well as the config")
+        check(re.search(r"^watch_generation &$", code, re.M), f"{service}: the entrypoint must start the generation watcher")
+        check(re.search(r"^WATCH_SECONDS=5$", code, re.M), f"{service}: the watcher must poll every 5 seconds")
+    awg = re.sub(r"^\s*#.*$", "", (PKG / "awg" / "dappnode-entrypoint.sh").read_text(), flags=re.M)
+    check('awg syncconf "$INTERFACE"' in awg, "awg: a changed peer list must be applied with `awg syncconf`")
+    check(awg.index("START_GENERATION=") < awg.index("pin_config \"$PINNED_CONFIG\""),
+          "awg: the generation is read before the config is, so that a change in between is seen")
 
 
 def main():
@@ -792,6 +862,7 @@ def main():
     uids = [check_dashboard(path, manifest) for path in files["grafanaDashboards"]]
     check(len(uids) == len(set(uids)), "dashboard uids must be unique")
     check_docs(files)
+    check_control_plane(compose, manifest)
     check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
 
 

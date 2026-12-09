@@ -4,9 +4,9 @@
 # MoaV runs wstunnel next to its WireGuard and keeps the HTTP-upgrade path
 # secret in its `state` volume. DappNode has no bind mounts, and `state` belongs
 # to the admin service, so the secret arrives on the shared `configs` volume,
-# written by the package-side control plane. That control plane does not exist
-# yet (see ../CONTROL_PLANE.md). This script does the things that do not depend
-# on it, then hands over to MoaV's unmodified entrypoint:
+# written by the package's control plane (`moav-admin`, see
+# ../CONTROL_PLANE.md). This script gates on it, watches for a change, and does
+# the rest, then hands over to MoaV's unmodified entrypoint:
 #
 #   1. idles until the path secret exists, instead of exiting and restart-looping
 #   2. pins what wstunnel may reach: AmneziaWG's port, and nothing else
@@ -41,25 +41,51 @@ export DOMAIN=
 # written down. Fixed here, like the rest.
 export RUST_LOG=warn
 
-# STUB(control-plane): start-up gate only.
-# TODO(control-plane): nothing here reacts to a secret that changes after start.
-# MoaV's entrypoint starts wstunnel once, so a new secret needs a container
-# restart until the reload interface in ../CONTROL_PLANE.md is decided and
-# built. Protocol toggles are the same gap: with no secret this container
-# idles; it cannot be told to idle while one is present.
-if [ ! -s "$SOURCE_SECRET" ]; then
-    log "no path secret at ${SOURCE_SECRET}: the control plane has not rendered one"
+# Reload without Docker (docs/DESIGN-control-plane.md, 3.3). The control plane
+# writes /configs/.generation last, after every config it installs, and it
+# changes only when a config does. A change to the path secret ends this service,
+# cleanly: Docker's `restart: unless-stopped` starts it again, and the code below
+# pins the new one. A change to another service's config is none of its business.
+# wstunnel is PID 1 here, and it stops on SIGTERM as it does on `docker stop`.
+GENERATION_FILE=/configs/.generation
+WATCH_SECONDS=5
+generation_now() { cat "$GENERATION_FILE" 2>/dev/null || true; }
+config_sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || true; }
+watch_generation() {
+    while true; do
+        sleep "$WATCH_SECONDS"
+        now="$(generation_now)"
+        [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
+        if [ "$(config_sum "$SOURCE_SECRET")" != "$START_SUM" ]; then
+            log "the path secret changed; stopping so that Docker starts this service again on the new one"
+            kill -TERM 1
+            return 0
+        fi
+        START_GENERATION="$now"
+    done
+}
+
+# The gate: nothing starts until the control plane has rendered the path secret
+# and the generation file that says the set is whole. With AmneziaWG or wstunnel
+# switched off the secret is removed, and the service idles; it does not exit.
+ready() { [ -s "$SOURCE_SECRET" ] && [ -s "$GENERATION_FILE" ]; }
+if ! ready; then
+    log "no path secret at ${SOURCE_SECRET}, or no generation file: the control plane has not rendered them, or this protocol is off"
     log "idling; nothing listens on 8080 until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
-    while [ ! -s "$SOURCE_SECRET" ]; do
+    while ! ready; do
         sleep "$POLL_SECONDS" &
         wait "$!" || true
     done
     trap - TERM INT
     log "path secret found"
 fi
+# What it is read in, taken before it is read: a change after this point is seen
+# by the watcher, and a change before it is in what is read.
+START_GENERATION="$(generation_now)"
+START_SUM="$(config_sum "$SOURCE_SECRET")"
 
 # Without a secret MoaV's entrypoint runs with an open upgrade path, so a secret
 # that is not what MoaV makes (hex or similar, 16 characters or more) is a
@@ -71,5 +97,8 @@ fi
 
 umask 077
 head -n 1 "$SOURCE_SECRET" > "$PINNED_SECRET"
+
+# From here this is wstunnel, PID 1; the watcher is its child.
+watch_generation &
 
 exec /entrypoint.sh

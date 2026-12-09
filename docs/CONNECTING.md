@@ -2,7 +2,7 @@
 
 What the `moav` package serves, and how a client connects to it.
 
-> **The package issues no client configs today.** Creating users and their configs is the job of the control plane, which is not built ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)). As installed, the protocol services idle and nothing can connect. This page describes each protocol, how it was connected to on the test node, and where client setup is documented.
+> **The package issues one bundle per user.** The admin page, at `http://moav.public.dappnode:8443`, builds it on demand ([INSTALL.md, "After the install"](INSTALL.md#after-the-install)). This page describes each protocol and how it was connected to on the test node, from a bundle the page issued.
 
 ## Protocols
 
@@ -14,7 +14,7 @@ What the `moav` package serves, and how a client connects to it.
 | [AmneziaWG](https://moav.sh/docs/protocols/#amneziawg) | WireGuard with its handshake and headers obfuscated | 51821/udp | `moav-awg` | a `.conf` file | yes |
 | [AmneziaWG over wstunnel](https://moav.sh/docs/protocols/#amneziawg-over-wstunnel) | The same AmneziaWG tunnel, carried in a WebSocket over TCP, for networks that block UDP | 8080/tcp | `moav-wstunnel` (forwards to `moav-awg`) | the AmneziaWG `.conf`, with its endpoint set to a local port, and a `wstunnel client` command | yes, from a client on another network: the tunnel came up and its traffic left through the node's address |
 | [Telegram MTProxy](https://moav.sh/docs/protocols/#telegram-mtproxy) | Telegram's own proxy protocol in Fake-TLS mode: it looks like a TLS connection to the front site, and carries Telegram and nothing else | 993/tcp | `moav-telemt` | a `tg://proxy` link | yes, with a hand-made Fake-TLS client that reached Telegram's data centres through the proxy. Not tried with the Telegram app |
-| [Snell](https://moav.sh/docs/protocols/#snell) | Snell v5, one key shared by all users | 8389/tcp | `moav-singbox` | a Surge or Clash proxy entry | **no**. The port and the toggle exist; it was not exercised on the node |
+| [Snell](https://moav.sh/docs/protocols/#snell) | Snell v5, one key shared by all users | 8389/tcp | `moav-singbox` | a Surge or Clash proxy entry | listens, and the toggle adds and removes it on its own. No Snell client was tried |
 
 Notes that are specific to this package:
 
@@ -27,14 +27,16 @@ Notes that are specific to this package:
 
 ## How a user gets a config
 
-**Today: by hand, outside the package.** That is a development path, not an operator flow.
+Open the admin page (the address and the password reach you as the package's `admin-url` and `admin-password`; see [INSTALL.md](INSTALL.md#after-the-install)), pick a user, and take the bundle. It is the same bundle a MoaV server writes, rendered by MoaV's own scripts from the node's keys and that user's credentials:
 
-1. Write a server config to the `configs` volume in the shape MoaV renders: `sing-box/config.json`, `xray/config.json`, `telemt/config.toml`, `amneziawg/awg0.conf`, and `wstunnel/path.secret` for wstunnel. [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md), "What the scaffold already fixes", lists what each file needs and the file modes. The service starts on it within 10 seconds.
-2. Make the matching client config yourself, in the form MoaV writes for a user: the share link for Reality, Shadowsocks-2022 and XHTTP, the `tg://proxy` link for Telegram, the `.conf` for AmneziaWG, and for wstunnel the `.conf` with the local endpoint and the client command.
+- **`moav-bundle.txt`**: one [`moav://` URL](https://moav.sh/docs/moav-bundle/) with the whole bundle in it. The page shows it as a link and a QR code, for [moav-client](https://moav.sh/docs/client/) and the apps that take it.
+- **One file per protocol**: `reality.txt` and `reality-singbox.json`, `shadowsocks.txt` and `shadowsocks-singbox.json`, `xhttp-vless.txt`, `snell.txt`, `telegram-proxy-link.txt`, the AmneziaWG `.conf`, and `subscription.txt` (the share links, one per line).
+- **AmneziaWG over wstunnel**: a second `.conf`, named with `-aws` before the extension, whose endpoint is `127.0.0.1:51820`, and `...-aws-command.txt`, the `wstunnel client` command that goes with it. Run the command, then bring the `-aws` config up.
+- **`README.html`**: the user's own instructions, with their links in it.
 
-A client config is a working credential. Hand it over the way you would a password ([Sharing bundles safely](https://moav.sh/docs/OPSEC/#sharing-bundles-safely)).
+Only the protocols that are switched on appear. Every file is rendered when you ask for it and held in memory; the package stores no bundle. The host in them is the node's public address.
 
-**Once the control plane exists:** the admin page at `http://moav.public.dappnode` is meant to create users and give the owner one bundle per user. None of that is built, and its shape is not decided. A MoaV server outside DappNode also writes a combined [`moav://` bundle](https://moav.sh/docs/moav-bundle/); this package writes none.
+A bundle is a working credential. Hand it over the way you would a password ([Sharing bundles safely](https://moav.sh/docs/OPSEC/#sharing-bundles-safely)). Creating and revoking users is not in the page yet; see [ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status).
 
 ## Connect with moav-client
 
@@ -60,7 +62,7 @@ App by app, for phones and desktops: the [Client Setup Guide](https://moav.sh/do
 
 ## If nothing connects
 
-- **Is the service running a config?** With no config on the `configs` volume the service idles and its port is closed. The service's log says so.
+- **Is the service running a config?** A protocol that is switched off in the package's settings has no config, so its service idles and its port is closed; the service's log says so. The admin page's overview shows each protocol as listening or not.
 - **Is the port reachable from outside?** The node needs a public IP address and the ports forwarded, by UPnP or by hand ([INSTALL.md, "Ports"](INSTALL.md#ports)). Behind carrier-grade NAT nothing can connect.
 - **Telegram says the proxy is unavailable.** The `tg://proxy` link carries the node's address and port 993; look at the `moav-telemt` log (it says when there is no config and idles) and at `telemt_api_up` and `telemt_api_gate_accepting` in DMS. The client's clock must be roughly right: telemt checks the timestamp the Fake-TLS handshake carries.
 - **AmneziaWG over wstunnel does not connect.** Check, in this order: that the `wstunnel client` is running and reports no error; that the path prefix is the one on the `configs` volume (a wrong or missing prefix gets an HTTP error, not a tunnel); that `-L` names `moav-awg.moav.public.dappnode:51821` exactly (anything else is refused); that port 8080/tcp is forwarded. The `moav-wstunnel` log shows warnings only, by design, and no client address.
