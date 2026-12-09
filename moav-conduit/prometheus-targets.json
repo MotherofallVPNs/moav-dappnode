@@ -1,0 +1,16 @@
+[
+  {
+    "labels": {
+      "job": "conduit-relay",
+      "package": "moav-conduit.public.dappnode.eth"
+    },
+    "targets": ["conduit-relay.moav-conduit.public.dappnode:9090"]
+  },
+  {
+    "labels": {
+      "job": "conduit-cumulative",
+      "package": "moav-conduit.public.dappnode.eth"
+    },
+    "targets": ["conduit-exporter.moav-conduit.public.dappnode:9106"]
+  }
+]

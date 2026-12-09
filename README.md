@@ -13,7 +13,7 @@ This repo is private for now. It holds the design docs and the first package, [`
 | 0 | MoaV prerequisite (egress isolation in core) | Approved, not started |
 | 1 | `moav-snowflake` package, replacing DappNode's Snowflake | Running on the test node: relaying real clients, metrics in DMS ([`moav-snowflake/`](moav-snowflake/)) |
 | 2 | `moav` domainless MVP | Planned |
-| 3 | AmneziaWG, wstunnel, Telegram, `moav-conduit` | Planned |
+| 3 | AmneziaWG, wstunnel, Telegram, `moav-conduit` | `moav-conduit` joined the Psiphon network on the test node, metrics in DMS ([`moav-conduit/`](moav-conduit/)). The rest planned |
 | 4 | Publish (registry, signing key, store listing) | Planned, needs DappNode's answers |
 | later | Domain mode | Separate design |
 
@@ -29,7 +29,7 @@ Decided shape:
 |---|---|---|
 | `moav` | One multi-service core package, **domainless first** | `admin` (controller and UI), `singbox`, `xray`, `awg`, `wstunnel`, `telemt`, `exporters` |
 | `moav-snowflake` | Standalone relay package, replaces DappNode's Snowflake | Tor Snowflake proxy plus cumulative exporter and dashboard |
-| `moav-conduit` | Standalone relay package, later | Psiphon Conduit |
+| `moav-conduit` | Standalone relay package | Psiphon Conduit plus cumulative exporter and dashboard |
 
 Why the relays are separate packages rather than services inside `moav`:
 

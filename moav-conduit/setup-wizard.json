@@ -1,0 +1,31 @@
+{
+  "version": "2",
+  "fields": [
+    {
+      "id": "CONDUIT_MAX_COMMON_CLIENTS",
+      "target": {
+        "type": "environment",
+        "name": "CONDUIT_MAX_COMMON_CLIENTS",
+        "service": "conduit-relay"
+      },
+      "title": "Maximum clients",
+      "description": "How many people can use your station at the same time. The default is 50 and the maximum is 1000.\n\nRelaying uses processor time. As a rough guide a station handles about 200 clients per processor core, and this package is limited to half a core.",
+      "required": true,
+      "pattern": "^([1-9][0-9]{0,2}|1000)$",
+      "patternErrorMessage": "Enter a whole number from 1 to 1000"
+    },
+    {
+      "id": "CONDUIT_BANDWIDTH",
+      "target": {
+        "type": "environment",
+        "name": "CONDUIT_BANDWIDTH",
+        "service": "conduit-relay"
+      },
+      "title": "Bandwidth limit (Mbit/s)",
+      "description": "The most bandwidth the station may use, in Mbit/s, shared by everyone connected. The default is 40.\n\nThe limit applies to the station only. Your validators, nodes and other packages are not slowed down.",
+      "required": true,
+      "pattern": "^[1-9][0-9]{0,3}(\\.[0-9])?$",
+      "patternErrorMessage": "Enter a number such as 40 or 12.5"
+    }
+  ]
+}
