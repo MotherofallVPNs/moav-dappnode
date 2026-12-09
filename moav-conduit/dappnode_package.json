@@ -1,6 +1,6 @@
 {
   "name": "moav-conduit.public.dappnode.eth",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "shortDescription": "Psiphon Conduit relay with limits and metrics",
   "description": "Donate bandwidth to people in censored countries by running a [Psiphon Conduit](https://github.com/Psiphon-Inc/conduit) station, packaged by [MoaV](https://moav.sh).\n\nPsiphon app users are connected to your station automatically. There is no link to share and no invite. Their traffic goes on into the Psiphon network and never exits from your connection.\n\nThe package adds a client limit, a bandwidth limit and a DMS dashboard with lifetime totals.",
   "type": "service",
