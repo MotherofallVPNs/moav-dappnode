@@ -128,12 +128,11 @@ Not choices so much as constraints DappNode imposes. Details and sources in [RES
 
 ## Still open
 
-With DappNode (see [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md)):
+With DappNode ([ROADMAP.md](ROADMAP.md), phase 4):
 
 - Registry confirmation, and adding our signing key to the trusted list.
 - Store policy on a residential-exit proxy, and any required disclaimer wording.
 - Retiring their Snowflake package in favour of `moav-snowflake`.
-- Their answers on the three questions above.
 
 With Shayan, from the brief (G.3). None of them block Phase 1.
 
