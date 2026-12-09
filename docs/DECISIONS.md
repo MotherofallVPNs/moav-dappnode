@@ -69,8 +69,8 @@ From the research:
 
 **WireGuard is dropped entirely from the DappNode package.** The only UDP tunnel protocol is AmneziaWG (`amneziawg-go`).
 
-- Remove the `wg` service. Keep `awg` with `NET_ADMIN` and `/dev/net/tun`.
-- `wstunnel` forwards to `awg` instead of `wg`.
+- Remove the `wg` service. Keep `moav-awg` with `NET_ADMIN` and `/dev/net/tun`.
+- `wstunnel` forwards to `moav-awg` instead of `wg`.
 - No WireGuard exporter, dashboard, wizard toggle or client bundle.
 
 Why:
@@ -84,7 +84,7 @@ Unchanged: DappNode's WireGuard package is never used for end users. The owner s
 
 Consequences to carry into the build:
 
-- `sysctls` is rejected by DappNode for every package type. `ip_forward` is inherited from the host; the `awg` entrypoint checks it and warns. Plan for IPv4 only inside the tunnel until tested.
+- `sysctls` is rejected by DappNode for every package type. `ip_forward` is inherited from the host; the `moav-awg` entrypoint checks it and warns. Plan for IPv4 only inside the tunnel until tested.
 - wstunnel client bundles become AmneziaWG-over-wstunnel configs. That generation happens package-side.
 
 ## 9. Registry
@@ -92,7 +92,7 @@ Consequences to carry into the build:
 **Recommendation: `public.dappnode.eth`.** Proposed to DappNode, to be confirmed by them.
 
 - Names: `moav.public.dappnode.eth`, `moav-snowflake.public.dappnode.eth`, later `moav-conduit.public.dappnode.eth`.
-- Aliases follow: `http://moav.public.dappnode`, `awg.moav.public.dappnode`, and so on.
+- Aliases follow: `http://moav.public.dappnode`, `moav-awg.moav.public.dappnode`, and so on.
 - We ask for our signing key to be added to the trusted list for `.public.dappnode.eth`.
 - If DappNode prefers `dnp.dappnode.eth`, we accept.
 
@@ -105,7 +105,8 @@ Reasoning in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md), Q1.
 
 ## 11. Packaging
 
-- Core `moav` is a **single multi-service package** with seven services: `admin`, `singbox`, `xray`, `awg`, `wstunnel`, `telemt`, `exporters`.
+- Core `moav` is a **single multi-service package** with seven services: `moav-admin`, `moav-singbox`, `moav-xray`, `moav-awg`, `moav-wstunnel`, `moav-telemt`, `moav-exporters`.
+- Every service key starts with `moav-`. On DappNode a compose service also gets a bare DNS name on the shared network, so a generic key (`admin`, `xray`, `exporters`) can collide with another package's. Decided before the first release. The build directories keep their short names (`moav/singbox/`).
 - `moav-snowflake` and `moav-conduit` are **separate standalone packages**.
 
 Reasons for the split: the 10 KB compose cap, the standalone relay use case, and replacing DappNode's own Snowflake package.

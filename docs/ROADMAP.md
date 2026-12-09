@@ -51,7 +51,7 @@ Estimate: 2 to 4 working days including testing on a real node.
 
 ## Phase 2: `moav` domainless MVP
 
-`admin` + `singbox` (Reality, Shadowsocks-2022, Snell) + `xray` (XHTTP) + `exporters`, DMS dashboards, wizard, backup.
+`moav-admin` + `moav-singbox` (Reality, Shadowsocks-2022, Snell) + `moav-xray` (XHTTP) + `moav-exporters`, DMS dashboards, wizard, backup.
 
 No capabilities beyond `NET_BIND_SERVICE` at this stage, which makes the first review easy. Requires Phase 0 released and the package-side control plane.
 
@@ -64,7 +64,7 @@ Build rules: full aliases for every internal call, host port equal to container 
 
 ## Phase 3: AmneziaWG, wstunnel and Telegram
 
-- `awg` (AmneziaWG, userspace `amneziawg-go`), `wstunnel` forwarding to `awg`, `telemt`. Adds `NET_ADMIN` and the tun device.
+- `moav-awg` (AmneziaWG, userspace `amneziawg-go`), `wstunnel` forwarding to `moav-awg`, `telemt`. Adds `NET_ADMIN` and the tun device.
 - **No WireGuard service.** AmneziaWG is the only tunnel protocol in the package.
 - AmneziaWG-over-wstunnel client bundles, generated package-side.
 - `moav-conduit` as a separate small package, with its own lifetime counters.

@@ -19,42 +19,42 @@ import yaml
 PKG = Path(__file__).resolve().parent.parent
 
 PACKAGE_NAME = "moav.public.dappnode.eth"
-MAIN_SERVICE = "admin"
+MAIN_SERVICE = "moav-admin"
 # docs/ROADMAP.md, Phase 2, and docs/brief.md, B.3. Host port == container port.
 PORTS = {
-    "admin": [],
-    "singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
-    "xray": ["2096:2096/tcp"],
-    "awg": ["51821:51821/udp"],
-    "exporters": [],
+    "moav-admin": [],
+    "moav-singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
+    "moav-xray": ["2096:2096/tcp"],
+    "moav-awg": ["51821:51821/udp"],
+    "moav-exporters": [],
 }
 # docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE. Phase 3 adds
 # NET_ADMIN and the tun device, for AmneziaWG and for nothing else.
 CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
-CAP_ADD = {"awg": ["NET_ADMIN"]}
-DEVICES = {"awg": ["/dev/net/tun:/dev/net/tun"]}
+CAP_ADD = {"moav-awg": ["NET_ADMIN"]}
+DEVICES = {"moav-awg": ["/dev/net/tun:/dev/net/tun"]}
 # Who each service runs as. The Xray and AmneziaWG exporters run as nobody; the
 # sing-box exporter runs inside `singbox`, as that container's user. `awg` is
 # root, because Docker gives an added capability to root only, with the gid
 # that reads the configs volume.
 RUN_AS = {
-    "admin": "2000:2000",
-    "singbox": "2000:2000",
-    "xray": "2000:2000",
-    "awg": "0:2000",
-    "exporters": "65534:65534",
+    "moav-admin": "2000:2000",
+    "moav-singbox": "2000:2000",
+    "moav-xray": "2000:2000",
+    "moav-awg": "0:2000",
+    "moav-exporters": "65534:65534",
 }
 # Ports an image exposes on DappNode's network without publishing them on the
 # host: the admin page and the three exporters.
 INTERNAL_PORTS = {
-    "admin": {("80", "tcp")},
-    "singbox": {("9102", "tcp")},
-    "xray": set(),
-    "awg": set(),
-    "exporters": {("9103", "tcp"), ("9587", "tcp")},
+    "moav-admin": {("80", "tcp")},
+    "moav-singbox": {("9102", "tcp")},
+    "moav-xray": set(),
+    "moav-awg": set(),
+    "moav-exporters": {("9103", "tcp"), ("9587", "tcp")},
 }
 # The services that read a config from the configs volume.
-PROTOCOL_SERVICES = ("singbox", "xray", "awg")
+PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
@@ -300,7 +300,7 @@ def check_dockerfiles(manifest, compose):
         )
 
     for service in PROTOCOL_SERVICES:
-        entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
+        entrypoint = (PKG / service.removeprefix("moav-") / "dappnode-entrypoint.sh").read_text()
         check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
 
     entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
@@ -378,7 +378,7 @@ def check_dockerfiles(manifest, compose):
         -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
         "xray: the entrypoint must write the pinned config, then run MoaV's entrypoint",
     )
-    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "xray"), flags=re.M)
+    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-xray"), flags=re.M)
     check(
         f"grep -q 'xray api statsquery -s {XRAY_API_LISTEN}:{XRAY_API_PORT} ' /entrypoint.sh" in xray_image,
         "xray: the build must fail if MoaV's entrypoint stops querying the pinned stats API address",
@@ -392,13 +392,13 @@ def check_dockerfiles(manifest, compose):
 
     # Each exporter where its data is: sing-box's with sing-box, Xray's and
     # AmneziaWG's reading what their containers publish on a volume.
-    check("/app/singbox/main.py" in dockerfile(compose, "singbox"), "singbox: the image must carry MoaV's sing-box exporter")
+    check("/app/singbox/main.py" in dockerfile(compose, "moav-singbox"), "singbox: the image must carry MoaV's sing-box exporter")
     check(
-        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "exporters"), flags=re.M),
+        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "moav-exporters"), flags=re.M),
         "exporters: the sing-box exporter lives in the singbox image",
     )
     check(
-        mounts(compose["services"]["exporters"])
+        mounts(compose["services"]["moav-exporters"])
         == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True)},
         "services.exporters: mounts the metrics and awgmetrics volumes, read-only, and nothing else",
     )
@@ -408,7 +408,7 @@ def check_awg(compose):
     """AmneziaWG: the listen port, what leaves the container, and the stop."""
     entrypoint = (PKG / "awg" / "dappnode-entrypoint.sh").read_text()
     code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
-    image = re.sub(r"^#.*$", "", dockerfile(compose, "awg"), flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-awg"), flags=re.M)
 
     # MoaV's entrypoint reads a fixed path, so the pinned copy is written
     # there; `configs` is read-only and cannot hold it.
@@ -429,7 +429,7 @@ def check_awg(compose):
         and re.search(r"listenport\[\[:space:\]\]\*=/ \{ next \}", code),
         f"awg: the entrypoint must replace the rendered config's ListenPort with {AWG_PORT}",
     )
-    check(PORTS["awg"] == [f"{AWG_PORT}:{AWG_PORT}/udp"], "awg: the published port must be the pinned listen port")
+    check(PORTS["moav-awg"] == [f"{AWG_PORT}:{AWG_PORT}/udp"], "awg: the published port must be the pinned listen port")
 
     # What the exporter reads is written here, filtered. `awg show` in full
     # carries the obfuscation parameters, the client addresses and, with header
@@ -440,7 +440,7 @@ def check_awg(compose):
     )
     check(
         re.search(rf"^PUBLISH_DIR={re.escape(AWG_PUBLISH_DIR)}$", code, re.M)
-        and mounts(compose["services"]["awg"]).get(AWG_PUBLISH_DIR) == ("awgmetrics", False),
+        and mounts(compose["services"]["moav-awg"]).get(AWG_PUBLISH_DIR) == ("awgmetrics", False),
         f"awg: the entrypoint must publish to the awgmetrics volume at {AWG_PUBLISH_DIR}",
     )
     shown = re.findall(r"\bawg (show\w*)([^|\n]*)", code)
@@ -514,9 +514,9 @@ def check_targets(targets, compose, manifest):
     check(
         {(e.get("labels", {}).get("job"), tuple(e.get("targets", []))) for e in targets}
         == {
-            ("singbox-users", (f"singbox.{short}.dappnode:9102",)),
-            ("xray-users", (f"exporters.{short}.dappnode:9103",)),
-            ("amneziawg", (f"exporters.{short}.dappnode:9587",)),
+            ("singbox-users", (f"moav-singbox.{short}.dappnode:9102",)),
+            ("xray-users", (f"moav-exporters.{short}.dappnode:9103",)),
+            ("amneziawg", (f"moav-exporters.{short}.dappnode:9587",)),
         },
         "the Prometheus targets must be the sing-box exporter in singbox (:9102), and the Xray (:9103) and AmneziaWG "
         "(:9587) exporters in exporters",
@@ -575,7 +575,7 @@ def check_docs(files):
 
     control_plane = PKG / "CONTROL_PLANE.md"
     check(control_plane.is_file(), "CONTROL_PLANE.md is missing")
-    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
+    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s.removeprefix("moav-") / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
         text = path.read_text()
         check("STUB(control-plane)" in text and "TODO(control-plane)" in text, f"{path.relative_to(PKG)}: the control-plane stub must stay marked")
 

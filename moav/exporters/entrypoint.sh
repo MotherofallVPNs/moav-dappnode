@@ -8,7 +8,7 @@
 set -eu
 
 # The `awgmetrics` volume, read-only, on the directory where MoaV's AmneziaWG
-# exporter looks for the peer names. The `awg` container writes two files to
+# exporter looks for the peer names. The `moav-awg` container writes two files to
 # it: the interface state, and the names and public keys of the peers.
 AWG_DIR=/etc/amneziawg
 AWG_STATE="$AWG_DIR/awg-show.txt"
@@ -43,7 +43,7 @@ log "Xray exporter on :9103 (pid ${XRAY_PID}), AmneziaWG exporter on :9587 (pid 
 while kill -0 "$XRAY_PID" 2>/dev/null && kill -0 "$AWG_PID" 2>/dev/null; do
     sleep 5 &
     wait "$!" || true
-    # The peer list changes when `awg` starts with a new config, and this is
+    # The peer list changes when `moav-awg` starts with a new config, and this is
     # how the names follow it without Docker access. The counters come from
     # the interface, not from this process, so a restart loses nothing.
     if [ "$(names_sum)" != "$NAMES_SUM" ]; then

@@ -10,10 +10,10 @@ How the `moav` package gets onto a DappNode today, and what its settings mean.
 |---|---|
 | DappNode | The manifest asks for 0.3.28 or later (`minimumDappnodeVersion`). That is the version the research was done against; it has not been tested as a lower bound |
 | DAPPMANAGER | 0.2.128 or later for the development install (`packageInstallDev`) |
-| Architecture | amd64 or arm64. The test node is amd64; `awg` has not run on an arm64 node |
+| Architecture | amd64 or arm64. The test node is amd64; `moav-awg` has not run on an arm64 node |
 | Network | A public IP address. Behind carrier-grade NAT nobody can connect |
 | Free ports | 443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 51821/udp |
-| Host | `/dev/net/tun`, for the `awg` service |
+| Host | `/dev/net/tun`, for the `moav-awg` service |
 | Access | Root over SSH. On the node: `docker` with compose and buildx, `curl`, `python3` |
 | DMS | Optional. Without it the package runs the same and has no dashboards |
 
@@ -60,8 +60,8 @@ What the development install does not do: it does not show the disclaimer, and i
 ## After the install
 
 - The package is listed under "My custom packages", with five containers.
-- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
-- `singbox`, `xray` and `awg` are running and idle. Nothing listens on the published ports until a config exists.
+- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `moav-admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
+- `moav-singbox`, `moav-xray` and `moav-awg` are running and idle. Nothing listens on the published ports until a config exists.
 - If DMS is installed, three dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
 - The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md). It describes the package as it will behave once the control plane exists, and says so at the top.
 
@@ -69,11 +69,11 @@ What the development install does not do: it does not show the disclaimer, and i
 
 | Port | Protocol | Service |
 |---|---|---|
-| 443/tcp | Reality | `singbox` |
-| 8388/tcp and 8388/udp | Shadowsocks-2022 | `singbox` |
-| 8389/tcp | Snell | `singbox` |
-| 2096/tcp | XHTTP | `xray` |
-| 51821/udp | AmneziaWG | `awg` |
+| 443/tcp | Reality | `moav-singbox` |
+| 8388/tcp and 8388/udp | Shadowsocks-2022 | `moav-singbox` |
+| 8389/tcp | Snell | `moav-singbox` |
+| 2096/tcp | XHTTP | `moav-xray` |
+| 51821/udp | AmneziaWG | `moav-awg` |
 
 DappNode forwards published ports through UPnP when the router supports it; otherwise forward them to the node by hand. UPnP forwarding of these ports has not been checked: the test node has none.
 
@@ -83,7 +83,7 @@ DappNode forwards published ports through UPnP when the router supports it; othe
 
 `setup-wizard.json` defines seven fields. DappNode shows them under the package's **Config** tab.
 
-**In this version they are stored and not applied.** Each is kept as an environment value on the `admin` service, and nothing reads it. Switching a protocol off here does not stop it.
+**In this version they are stored and not applied.** Each is kept as an environment value on the `moav-admin` service, and nothing reads it. Switching a protocol off here does not stop it.
 
 | Field | Variable | Default | Accepts | Meaning |
 |---|---|---|---|---|
@@ -113,4 +113,4 @@ To run the package on a workstation without a DappNode, see [moav/README.md, "De
 
 ## The release path
 
-`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).
+`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `moav-awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).

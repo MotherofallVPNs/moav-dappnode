@@ -27,7 +27,7 @@ People who use your MoaV server can reach the public internet and nothing else. 
 
 A name that resolves to one of these addresses is refused as well. Egress isolation is always on. This package has no setting to turn it off.
 
-**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability the `singbox` service does not have. Until that is settled, treat UDP isolation through sing-box as weaker than TCP isolation. Xray (XHTTP) and AmneziaWG check every packet and are not affected.
+**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability the `moav-singbox` service does not have. Until that is settled, treat UDP isolation through sing-box as weaker than TCP isolation. Xray (XHTTP) and AmneziaWG check every packet and are not affected.
 
 ## What "domainless" means
 
@@ -41,15 +41,15 @@ This first release needs no domain name and no TLS certificate.
 
 ## Ports
 
-- **443/tcp**: Reality, on the `singbox` service
-- **8388/tcp and 8388/udp**: Shadowsocks-2022, on `singbox`
-- **8389/tcp**: Snell, on `singbox`
-- **2096/tcp**: XHTTP, on the `xray` service
-- **51821/udp**: AmneziaWG, on the `awg` service
+- **443/tcp**: Reality, on the `moav-singbox` service
+- **8388/tcp and 8388/udp**: Shadowsocks-2022, on `moav-singbox`
+- **8389/tcp**: Snell, on `moav-singbox`
+- **2096/tcp**: XHTTP, on the `moav-xray` service
+- **51821/udp**: AmneziaWG, on the `moav-awg` service
 
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
-- **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
+- **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `moav-awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
 - **Port 443 is also used by DappNode's HTTPS package.** If that package is installed, this one fails to install and DappNode rolls the install back.
 
 ## Admin page

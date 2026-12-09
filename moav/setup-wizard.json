@@ -6,7 +6,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_REALITY",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Reality",
       "description": "VLESS with Reality on port 443/tcp. It looks like an ordinary TLS connection to another website, and needs no domain of your own.\n\nIf your DappNode runs the HTTPS package, port 443 is already in use and this package cannot be installed next to it as it stands.",
@@ -18,7 +18,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_XHTTP",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "XHTTP",
       "description": "VLESS over XHTTP with Reality on port 2096/tcp, served by Xray.",
@@ -30,7 +30,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_SS",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Shadowsocks-2022",
       "description": "Shadowsocks-2022 on port 8388, tcp and udp.",
@@ -42,7 +42,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_SNELL",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Snell",
       "description": "Snell v5 on port 8389/tcp.",
@@ -54,7 +54,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_AMNEZIAWG",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "AmneziaWG",
       "description": "AmneziaWG on port 51821/udp: a WireGuard tunnel made harder to recognise. It is separate from DappNode's own WireGuard, which stays your private way into the node.",
@@ -66,7 +66,7 @@
       "target": {
         "type": "environment",
         "name": "REALITY_TARGET",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Reality target",
       "description": "The website Reality imitates, as `host:port`. It must support TLS 1.3 and HTTP/2. The default is `dl.google.com:443`.\n\nAvoid very well-known sites: censors look at those first. See [Choosing a Reality Target](https://moav.sh/docs/SETUP).",
@@ -79,7 +79,7 @@
       "target": {
         "type": "environment",
         "name": "INITIAL_USERS",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Users to create",
       "description": "How many users to create at first start. Each one gets its own configuration to hand to one person. The default is 1 and the highest value here is 10.\n\nKeep it small. Everyone you give access to browses from your home IP address.",

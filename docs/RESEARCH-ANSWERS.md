@@ -87,7 +87,7 @@ The one finding that changes the build is Q7: the brief assumed a 1000-port rang
 ### Conclusion and convention
 
 1. **Every internal call uses the full alias `<service>.<shortname>.dappnode`.** Never a bare service name, never a container name.
-2. With the registry proposed in Q1 that means `admin.moav.public.dappnode`, `awg.moav.public.dappnode`, and so on. The UI is `http://moav.public.dappnode`.
+2. With the registry proposed in Q1 that means `moav-admin.moav.public.dappnode`, `moav-awg.moav.public.dappnode`, and so on. The UI is `http://moav.public.dappnode`.
 3. Prefer distinctive service keys, because a generic key of ours can be hit by another package that relies on bare names (DMS's manager would reach a service of ours called `grafana`). `singbox`, `xray`, `awg`, `wstunnel` and `telemt` are fine. `admin` and `exporters` in the core package, and `proxy` and `exporter` in the Snowflake sketch, are generic. Low risk, but worth settling when the packages are scaffolded.
 
 The GnosisVPN package documents the same convention in a comment on `GNOSISVPN_SERVER_HOST` in its `docker-compose.yml`.
@@ -249,7 +249,7 @@ Why:
 
 What it costs, all handled at build time:
 
-- Longer aliases: `admin.moav.public.dappnode`, UI at `http://moav.public.dappnode`.
+- Longer aliases: `moav-admin.moav.public.dappnode`, UI at `http://moav.public.dappnode`.
 - DMS dashboard UID prefix becomes `moav.public` (Q8).
 
 **Still needs DappNode.** `packages/installer/src/calls/packageInstall.ts` refuses a release that is not `signedSafe` unless the owner ticks the bypass. `signedSafe` is true in two cases only (`packages/toolkit/src/repository/repository.ts` lines 196 to 217): the release is signed by a key in the trusted list for that registry suffix, or it is served from DappNode's mirror. Both are in DappNode's hands. The request is: add our signing key, scoped to `.public.dappnode.eth`.

@@ -5,18 +5,18 @@ The `moav` package ships no Grafana and no Prometheus. It is monitored through D
 ## From a daemon to a panel
 
 ```
-sing-box --Clash API, localhost--> exporter in `singbox`  :9102 --+
-Xray --snapshots on `metrics`----> exporter in `exporters` :9103 --+--> DMS Prometheus --> DMS Grafana
-awg --state on `awgmetrics`------> exporter in `exporters` :9587 --+
+sing-box --Clash API, localhost--> exporter in `moav-singbox`  :9102 --+
+Xray --snapshots on `metrics`----> exporter in `moav-exporters` :9103 --+--> DMS Prometheus --> DMS Grafana
+awg --state on `awgmetrics`------> exporter in `moav-exporters` :9587 --+
 ```
 
 Each exporter sits where it can read its data without a control API crossing the network.
 
 | Protocol service | Where the numbers come from | Exporter runs in | Scrape target | `job` label |
 |---|---|---|---|---|
-| `singbox` (Reality, Shadowsocks-2022, Snell) | sing-box's Clash API on `127.0.0.1:9090`, polled every 15 seconds; user names from the scrubbed log | `singbox`, beside sing-box | `singbox.moav.public.dappnode:9102` | `singbox-users` |
-| `xray` (XHTTP) | Xray's stats API, read inside `xray` every 15 seconds and written as snapshot files to the `metrics` volume; the access log on the same volume | `exporters` | `exporters.moav.public.dappnode:9103` | `xray-users` |
-| `awg` (AmneziaWG) | `awg show`, read inside `awg` every 5 seconds and written, filtered, to the `awgmetrics` volume | `exporters` | `exporters.moav.public.dappnode:9587` | `amneziawg` |
+| `moav-singbox` (Reality, Shadowsocks-2022, Snell) | sing-box's Clash API on `127.0.0.1:9090`, polled every 15 seconds; user names from the scrubbed log | `moav-singbox`, beside sing-box | `moav-singbox.moav.public.dappnode:9102` | `singbox-users` |
+| `moav-xray` (XHTTP) | Xray's stats API, read inside `moav-xray` every 15 seconds and written as snapshot files to the `metrics` volume; the access log on the same volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9103` | `xray-users` |
+| `moav-awg` (AmneziaWG) | `awg show`, read inside `moav-awg` every 5 seconds and written, filtered, to the `awgmetrics` volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9587` | `amneziawg` |
 
 The targets are in [moav/prometheus-targets.json](../moav/prometheus-targets.json). Every series also carries `package="moav.public.dappnode.eth"`. DMS scrapes every 10 seconds.
 
@@ -27,7 +27,7 @@ The exporters answer while the protocol services idle, so a target is up wheneve
 The traffic and connection series are cumulative counters, and they live inside the containers. Nothing persists them.
 
 - **sing-box and Xray:** the exporter counts in memory. The count starts again at 0 when the container restarts, and so on every reinstall.
-- **AmneziaWG:** the counters belong to the tunnel interface. They start again at 0 when `awg` restarts.
+- **AmneziaWG:** the counters belong to the tunnel interface. They start again at 0 when `moav-awg` restarts.
 
 The dashboards use range queries (`increase()` over the selected time), which ride over a reset. So a panel's total covers the time range you select, within DMS's history: 15 days by default, set node-wide in DMS. There are no lifetime totals ([Known limitations](../README.md#known-limitations)).
 
@@ -73,7 +73,7 @@ Things to know when reading them:
 - **The AmneziaWG byte counters move in steps.** The exporter reads them from `awg show`, which prints three significant digits.
 - **sing-box traffic is sampled.** The exporter polls open connections every 15 seconds, so a connection that opens and closes between two polls is missing from the per-protocol series.
 - **A multiplexed client counts as sessions.** MoaV's Shadowsocks-2022 client config turns multiplexing on, and sing-box logs a stream without the user name. `singbox_user_connections` then counts sessions, not requests.
-- **`singbox_version_info` is missing for the first three hours** after `singbox` starts.
+- **`singbox_version_info` is missing for the first three hours** after `moav-singbox` starts.
 - **`singbox_user_connections` can lag.** With the MoaV release this package pins, the scrubbed log is written in 4 kB blocks, so a few connections may not show until more follow. The fix is MoaV#403, not released yet.
 
 ## Dashboards
@@ -100,7 +100,7 @@ DMS keeps one record per package, with the version it last imported. It reads `p
 - So whenever a target or a dashboard changes, raise the version: `dappnode_package.json` and the image tags in `docker-compose.yml`.
 - A real release always has a new version. This matters in the development loop.
 
-Seen on the test node: the sing-box target moved from `exporters` to `singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up.
+Seen on the test node: the sing-box target moved from `moav-exporters` to `moav-singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up.
 
 ## Looking at Prometheus on the node
 
