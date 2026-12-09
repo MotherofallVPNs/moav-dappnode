@@ -1,0 +1,315 @@
+# moav
+
+DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, AmneziaWG, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the AmneziaWG service of Phase 3.
+
+**State: scaffold, installed on the test node. The package installs through DAPPMANAGER and runs, and DMS scrapes it. As shipped it still relays nothing: the package-side control plane is a stub ([CONTROL_PLANE.md](CONTROL_PLANE.md)). Reality, Shadowsocks-2022, XHTTP and AmneziaWG were checked end to end with server configs written to the `configs` volume by hand ([Checked so far](#checked-so-far)).**
+
+## Layout
+
+```
+moav/
+├── dappnode_package.json              manifest
+├── docker-compose.yml                 five services, six published ports
+├── setup-wizard.json                  protocol toggles, Reality target, users to create
+├── getting-started.md                 shown to the operator after install
+├── disclaimer.md                      must-accept text: the residential exit
+├── avatar.png                         MoaV logo, 300 x 300
+├── prometheus-targets.json            three scrape targets for DMS
+├── singbox-grafana-dashboard.json     generated, do not edit by hand
+├── xray-grafana-dashboard.json        generated, do not edit by hand
+├── amneziawg-grafana-dashboard.json   generated, do not edit by hand
+├── CONTROL_PLANE.md                   what is stubbed, requirements, open decisions
+├── admin/                             STUB: placeholder for the control plane
+│   ├── Dockerfile
+│   ├── entrypoint.sh
+│   └── stub.html
+├── singbox/
+│   ├── Dockerfile
+│   ├── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the Clash API, starts the exporter
+│   └── setpriv-shim.sh                stands in for the privilege drop MoaV does as root
+├── xray/
+│   ├── Dockerfile
+│   └── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the stats API
+├── awg/
+│   ├── Dockerfile
+│   └── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the listen port, publishes the peer state
+├── exporters/
+│   ├── Dockerfile
+│   └── entrypoint.sh                  runs the Xray and AmneziaWG exporters
+└── scripts/
+    ├── validate.py                    offline checks
+    ├── gen-dms-dashboards.py          derives the dashboards from MoaV's
+    ├── dev-install.sh                 builds and installs on a node, without IPFS
+    └── dev-release.py                 the install request, with the release files folded in
+```
+
+The release files sit in the package root because DappNode only looks there.
+
+## Services
+
+| Service | Alias | What it runs | Published ports |
+|---|---|---|---|
+| `admin` (main) | `admin.moav.public.dappnode`, `moav.public.dappnode` | **Stub.** A static placeholder page on `:80` | none |
+| `singbox` | `singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
+| `xray` | `xray.moav.public.dappnode` | Xray under MoaV's entrypoint: VLESS + XHTTP + Reality | 2096/tcp |
+| `awg` | `awg.moav.public.dappnode` | AmneziaWG (userspace `amneziawg-go`) under MoaV's entrypoint | 51821/udp |
+| `exporters` | `exporters.moav.public.dappnode` | MoaV's Xray exporter on `:9103` and its AmneziaWG exporter on `:9587` | none |
+
+Volumes: `state` (keys and users, `admin` only), `configs` (rendered configs; `admin` writes, `singbox`, `xray` and `awg` read), `logs` (sing-box's scrubbed log and cache, `singbox` only), `metrics` (Xray's stats snapshots and access log; `xray` writes, `exporters` reads), `awgmetrics` (AmneziaWG's peer state and peer names; `awg` writes, `exporters` reads). The manifest's `backup` covers `state` and `configs`.
+
+With no config on the `configs` volume, `singbox`, `xray` and `awg` idle. That is the state the stub leaves them in. The exporters answer while the protocol containers idle, so the scrape targets are up whenever their containers are.
+
+**AmneziaWG only.** The package ships no WireGuard service, exporter, dashboard or toggle (DECISIONS, section 8), and stays off 51820/udp, which belongs to DappNode's own WireGuard package.
+
+## Metrics
+
+Each exporter sits where its data is.
+
+- **sing-box: inside the `singbox` container.** MoaV's exporter takes user names from the scrubbed log and everything else (traffic and connections by protocol, open connections, the sing-box version) from sing-box's Clash API. That API is a control API: `/connections` lists every client address next to what it is connected to. So it listens on `127.0.0.1:9090` of the `singbox` container and nowhere else, and the exporter runs in the same container to reach it. `dappnode-entrypoint.sh` fixes both ends of that address and overwrites whatever `clash_api` the rendered config carries.
+- **The Clash API has a secret, and nothing carries it around.** The entrypoint makes 24 random bytes at every start, writes them into the runtime copy of the config and gives them to the exporter in that one process's environment. The secret is not stored, is not in the container's environment (which DAPPMANAGER shows to every package) and never leaves the container. The egress rules already stop a tunnelled client from dialling loopback; the secret is there so that rule is not the only thing between a user and `/connections`.
+- **The exporter runs as the container's user**, uid 2000 with no capabilities, the same as sing-box. A container that starts unprivileged cannot switch to a second user, so this exporter is no longer `nobody` and can read what sing-box can, the `configs` volume included. It starts before the config gate and is restarted in place if it exits, so a metrics failure does not take the proxy down.
+- **Xray: the stats API inside `xray`, the exporter in `exporters`.** Xray's counters come from its API, which is a control API as well: with `HandlerService` it adds and removes users and inbounds. MoaV already keeps it off the network: its Xray entrypoint asks `127.0.0.1:10085` for the counters every 15 seconds, inside the `xray` container, and writes them as snapshot files to the `metrics` volume. The exporter, in `exporters` as `nobody`, reads those files and the access log from the same volume, and never talks to Xray. So nothing moves here, and there is no secret.
+- **The stats API is not left to the rendered config.** `xray/dappnode-entrypoint.sh` gives MoaV's entrypoint a copy of the config in which the API is `StatsService` alone, the per-user and per-inbound counters are on, the only way in is the `api-in` inbound on `127.0.0.1:10085`, and no other routing rule leads to it. A rendered config needs none of that, and one that asks for more, or for another address, does not get it.
+
+- **AmneziaWG: read inside `awg`, the exporter in `exporters`.** The counters come from `awg show`, which only works in the `awg` container's network namespace. As with Xray, the container that owns the data publishes it on a volume, here `awgmetrics`, and MoaV's exporter, in `exporters` as `nobody`, reads the file and never touches the interface. The exporter is not inside `awg` because that container is root with `NET_ADMIN` and cannot start anything with less; and because a tunnelled client reaches the `awg` container's own addresses without passing the forwarding rules, where today nothing listens but AmneziaWG itself.
+- **What is published is filtered.** MoaV's entrypoint writes the whole of `awg show` for its exporter. That carries the obfuscation parameters, every client's address and, when header protection is on, the header protection key in clear. Here MoaV's own publishing is pointed at nothing, and `awg/dappnode-entrypoint.sh` writes a copy every 5 seconds with the lines the exporter uses and no others: the interface name and public key, the listen port, and per peer the public key, the allowed addresses, the last handshake and the transfer counters. `awg show ... dump` and `showconf`, which print the private key, are not used. Without the client address the exporter reports every country as `XX`, which it does anyway with no GeoIP database.
+- **Peer names without the config.** MoaV's exporter takes the names from the `# <name>` line above each peer's `PublicKey` in `awg0.conf`. That file holds the server's private key and does not leave `awg`. The entrypoint publishes a second file with those two lines per peer and nothing else, under the path the exporter reads, which in `exporters` is the `awgmetrics` volume. The exporter reads names once, at start, so `exporters/entrypoint.sh` starts it again when that file changes.
+- **When the interface is down, the series end.** MoaV's exporter keeps its last reading when the state file is missing or empty. So the file then holds one line the exporter's parser skips, and `amneziawg_peers_total` goes to 0 within 20 seconds, on a stop as well.
+
+The traffic series are labelled by inbound. sing-box: `protocol="<type>/<tag>"`, `vless/vless-reality-in` for Reality and `shadowsocks/shadowsocks-in` for Shadowsocks-2022. Xray: `inbound="<tag>"`, `vless-xhttp-reality` for XHTTP, on `xray_inbound_upload_bytes` and `xray_inbound_download_bytes`. AmneziaWG has no inbounds: its series are per peer, `name="<user>"`, on `amneziawg_peer_transfer_rx_bytes` (from the user) and `amneziawg_peer_transfer_tx_bytes` (to the user). Both count from the moment the interface was created, so they start again at 0 when `awg` restarts, and they move in steps: MoaV's exporter reads them from `awg show`, which prints three significant digits (`112.73 MiB`).
+
+## Capabilities
+
+**None, except `NET_ADMIN` on `awg`.** Every service has `cap_drop: ALL` and `no-new-privileges`. `admin`, `singbox`, `xray` and `exporters` have no `cap_add` and no devices, and run as a non-root user from their first process: uid 2000 for `admin`, `singbox` (sing-box and its exporter) and `xray`, `nobody` (65534) for `exporters`.
+
+`awg` is the exception the roadmap planned for Phase 3: `cap_add: NET_ADMIN` and the device `/dev/net/tun`, for the tun interface, its address and the forwarding and egress rules. DAPPMANAGER lists the capability to the owner at install.
+
+- **It runs as root, with gid 2000.** Docker gives an added capability to root only (see below), so the process that needs `NET_ADMIN` cannot be uid 2000. Root without `DAC_OVERRIDE` is an ordinary user to the file system: it reads `configs` through the group, so the AmneziaWG config has to be group-readable (mode 640, which is what the other configs have).
+- **`NET_ADMIN` alone.** MoaV's compose also adds `NET_RAW` and `SYS_MODULE`, mounts `/lib/modules` and sets two `sysctls`. None is used here: `iptables` in Alpine 3.24 is the `nf_tables` build and needs no raw socket, `amneziawg-go` is the userspace implementation and loads no module, DappNode rejects `sysctls`, `ip_forward` is taken from the host (the entrypoint checks it and warns), and `src_valid_mark` is a client-side need. Checked on the test node: every rule MoaV's entrypoint installs goes in, and traffic is forwarded.
+- **Nothing else runs in that container.** No exporter, no listener but 51821/udp.
+
+The roadmap allows `NET_BIND_SERVICE` in Phase 2. It is not used, for two reasons that were checked on Docker 29:
+
+- Docker sets `net.ipv4.ip_unprivileged_port_start=0` inside a container's network namespace, so uid 2000 binds 443 and 80 with no capability.
+- For a non-root user Docker puts an added capability in the bounding set only. With `no-new-privileges` the process can never raise it, so `cap_add: NET_BIND_SERVICE` would have no effect.
+
+If a DappNode host turns out not to set that sysctl, the fallback is `cap_add: NET_BIND_SERVICE` plus a file capability on the two binaries, at the cost of `no-new-privileges` on those services.
+
+MoaV itself runs sing-box differently: the container starts as root with `NET_ADMIN`, `SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, and drops to `moav` at the end of the entrypoint. Here the container starts as `moav`, and `setpriv-shim.sh` replaces that last step.
+
+## What is reused from MoaV, and what is added
+
+Nothing from MoaV is copied into this repo. The Dockerfiles fetch these files from MoaV at the release in `dappnode_package.json`, each checked against a SHA-256:
+
+- `scripts/sing-box-entrypoint.sh`: config check, egress isolation, log scrubbing
+- `scripts/xray-entrypoint.sh`: egress isolation, stats snapshots, access-log cap
+- `scripts/amneziawg-entrypoint.sh`: the interface and its peers, egress isolation, forwarding and NAT, the monitor loop
+- `scripts/lib/egress-isolation.sh`: the block list, the config rewrites and the firewall rules (Phase 0)
+- `exporters/singbox/main.py`, `exporters/xray/main.py`, `exporters/amneziawg/main.py`, `exporters/lib/geoip.py`
+
+The dashboards are derived from MoaV's `singbox.json`, `xray.json` and `amneziawg.json` by `scripts/gen-dms-dashboards.py`. Only the datasource uid and the dashboard uid change.
+
+Added for DappNode:
+
+- **Start-up gate.** MoaV's entrypoints exit when there is no config. Here that would be a restart loop until the control plane exists, so `dappnode-entrypoint.sh` idles until a config appears.
+- **Egress isolation pinned on.** MoaV has an `EGRESS_ISOLATION` switch. The entrypoints set it to `on` after reading the environment, and the compose does not carry it, so it is not a setting (DECISIONS, section 4).
+- **Non-root from the start**, and the `setpriv` shim that follows from it.
+- **`/tmp` emptied at every start** of `singbox`. MoaV runs the container read-only with a tmpfs on `/tmp`; DappNode accepts neither compose key, and a restarted container keeps its filesystem. MoaV's entrypoint skips log scrubbing when its FIFO in `/tmp` already exists, so without this a restart wrote user names next to destinations to the `logs` volume. The Dockerfile fails the build if the FIFO moves.
+- **The Xray stats API pinned to localhost, read-only.** MoaV's template already renders it that way; here it does not depend on what is rendered ([Metrics](#metrics)). MoaV's entrypoint reads a fixed path, `/etc/xray/config.json`, and `configs` is read-only, so `/etc/xray` is the container's own directory and holds the pinned copy, mode 600, rewritten at every start. The Dockerfile fails the build if MoaV's entrypoint stops reading that path or stops querying `127.0.0.1:10085`.
+- **The sing-box exporter inside `singbox`, the Clash API on localhost.** MoaV runs the exporter in its own container and opens the Clash API to its Docker network with a stored secret. DappNode has one flat network shared by every package, so here the API stays on `127.0.0.1` and the exporter moves in beside it ([Metrics](#metrics)). The Xray exporter keeps its own container, as `nobody`.
+- **AmneziaWG built from source archives.** AmneziaWG publishes no `amneziawg-go` binaries, and its `amneziawg-tools` binaries are amd64 only, so `awg/Dockerfile` compiles both, as MoaV's image does. MoaV clones each repository at a tag; here each release's source archive is fetched and checked against a SHA-256, and the Go modules against the `go.sum` in the archive. It is the only image in the package that compiles anything.
+- **The AmneziaWG listen port pinned.** `awg/dappnode-entrypoint.sh` gives MoaV's entrypoint a copy of the config with `ListenPort = 51821`, whatever the rendered config says: without the line the daemon picks a port at random, and with another one nothing is published where it listens. MoaV's entrypoint reads a fixed path, `/etc/amneziawg/awg0.conf`, so `/etc/amneziawg` is the container's own directory and holds the copy, mode 600, rewritten at every start. `PostUp` and `PostDown` lines in a rendered config are never run: MoaV's entrypoint installs its own rules and ignores them.
+- **`/tmp` emptied at every start of `awg`**, for the same reason as in `singbox`: no tmpfs. MoaV's entrypoint leaves a second copy of the config, private key included, in a new temporary file at every start, and removes it only on a clean stop.
+- **A stop that reaches MoaV's AmneziaWG entrypoint.** It ends in a loop that sleeps in the foreground, and a shell handles a signal only when the command it waits for returns. As PID 1 it sat out `docker stop` until it was killed. Here it runs as a child of `dappnode-entrypoint.sh`, which passes the signal on and ends that sleep: the container stops in under a second, and MoaV's own clean-up runs.
+- **The AmneziaWG state filtered, the names published separately, and the exporter in `exporters`** ([Metrics](#metrics)).
+- **No GeoIP, no site analytics.** `maxminddb` and `exporters/lib/sitestats.py` are left out, so the exporters are stdlib-only.
+- **No source-compile fallback for Xray.** MoaV compiles Xray when the release download fails. Here the build fails instead.
+
+## Pins
+
+| What | Version | Pinned by | Where |
+|---|---|---|---|
+| MoaV files | v2.5.2 | release tag + SHA-256 per file | manifest `upstream`, compose build args, Dockerfiles |
+| sing-box | v1.14.6 | release tag + SHA-256 per architecture | manifest `upstream`, compose build arg, `singbox/Dockerfile` |
+| Xray-core | v26.11.9 | release tag + SHA-256 per architecture | manifest `upstream`, compose build arg, `xray/Dockerfile` |
+| amneziawg-go | v3.1.20261116 | release tag + SHA-256 of the source archive; Go modules by its `go.sum` | manifest `upstream`, compose build arg, `awg/Dockerfile` |
+| amneziawg-tools | v3.1.20260812 | release tag + SHA-256 of the source archive | manifest `upstream`, compose build arg, `awg/Dockerfile` |
+| `debian:bookworm-slim` | | digest `sha256:e67eeead…ce0e` | `singbox/Dockerfile` |
+| `alpine:3.24` | | digest `sha256:f59abe65…c71bf` | `xray/Dockerfile`, `awg/Dockerfile` |
+| `golang:1.27-alpine` | | digest `sha256:cf2fc05a…ed4d` | `awg/Dockerfile`, build stage only |
+| `python:3.11-alpine` | | digest `sha256:a10f809a…665c` | `admin/Dockerfile`, `exporters/Dockerfile` |
+| MoaV dashboards | v2.5.2 | SHA-256 per file | `scripts/gen-dms-dashboards.py` |
+
+The release checksums were computed from the downloaded assets and match the digests GitHub reports for them, and Xray's published `.dgst` files. The source archive checksums were computed from the downloaded archives; GitHub generates those on request and publishes no digest for them. The versions are the ones MoaV v2.5.2 itself pins. `amneziawg-go --version` prints `0.0.20250522` for this tag: upstream does not update the constant. The base images for sing-box, Xray, AmneziaWG and the exporters are the ones MoaV's own images use, and the `alpine` and `python` digests are the same as in `moav-snowflake`.
+
+Packages installed with `apt-get` and `apk` are not version-pinned, as in `moav-snowflake`.
+
+### Bumping
+
+1. MoaV: change the MoaV entry in the manifest's `upstream`, and `MOAV_VERSION` in the compose and in the four Dockerfiles that use it. Update every `--checksum` for a MoaV file (the sing-box exporter and `geoip.py` are fetched in `singbox/Dockerfile`, `geoip.py` again in `exporters/Dockerfile`, next to the Xray and AmneziaWG exporters) and the three SHA-256 values in `scripts/gen-dms-dashboards.py`, then run that script.
+2. sing-box or Xray: change the version in the manifest, the compose and the Dockerfile, and both architecture checksums. `gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | "\(.name) \(.digest)"'` lists them.
+3. amneziawg-go or amneziawg-tools: change the version in the manifest, the compose and `awg/Dockerfile`, and the checksum of the source archive (`curl -fsSL https://github.com/amnezia-vpn/<repo>/archive/refs/tags/<tag>.tar.gz | sha256sum`). One archive serves both architectures.
+4. A MoaV bump can break the assumptions the Dockerfiles check at build time: that the sing-box entrypoint ends in one `setpriv` call and keeps its log FIFO in `/tmp`; that the Xray entrypoint reads `/etc/xray/config.json` and queries the stats API on `127.0.0.1:10085`; that the AmneziaWG entrypoint reads `/etc/amneziawg/awg0.conf`, names the interface `awg0`, stops when the egress rules fail, publishes its state only into an existing directory and sleeps in the foreground; and that the AmneziaWG exporter takes the state file from `AWG_STATE_FILE` and the names from `/etc/amneziawg/awg0.conf`.
+5. Run `scripts/validate.py`. It fails if the versions disagree.
+
+## Develop
+
+```bash
+scripts/validate.py                     # needs PyYAML
+scripts/gen-dms-dashboards.py --check   # the committed dashboards match MoaV
+
+docker compose build                    # Docker 26+ (BuildKit 0.13)
+docker compose up -d
+docker compose logs -f
+```
+
+`docker compose up` publishes 443, 8388, 8389, 2096 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `awg` needs `/dev/net/tun` on the host.
+
+To run the data plane without the control plane, write a sing-box, an Xray and an AmneziaWG config to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
+
+## Install on a node
+
+Without IPFS and without publishing anything, through DAPPMANAGER's development install (`packageInstallDev`, present in 0.2.128). Copy the package to the node and run the script there as root:
+
+```bash
+rsync -a --delete moav/ root@<node>:/root/moav-build/
+ssh root@<node> /root/moav-build/scripts/dev-install.sh
+```
+
+What it does, and what was learned getting there:
+
+1. `docker compose build` on the node, so the images are native. The five tags are `<service>.moav.public.dappnode.eth:<version>`.
+2. `docker save` of all five into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
+3. `POST /upload` (multipart, field `file`) to DAPPMANAGER on `dncore_network`. The answer is a file id, valid for 30 minutes.
+4. The install call, `packageInstallDev` with `{manifest, compose, setupWizard, imageFileId}`. `compose` and `setupWizard` are the file contents as strings. It goes to `POST /rpc` when the request fits there, and to `POST /mcp` when it does not (see below).
+5. Every call needs an admin browser session. The script mints one from the sessions secret in `DNCORE`, which root on the node can read. It is kept in memory and expires after 15 minutes. The MCP API key does not work for `/upload`.
+
+Two things are easy to get wrong:
+
+- **The manifest must already carry the release files.** For a release from IPFS, DAPPMANAGER folds `disclaimer.md`, `getting-started.md`, `prometheus-targets.json` and the dashboards into the manifest, and the DMS manager reads the last two back from `/package-manifest/<dnpName>`. The development install folds nothing. With the bare `dappnode_package.json` the package installs and DMS never hears of it. `dev-release.py` does the folding.
+- **`/rpc` takes 100 kB at most, so the install now goes through `/mcp`.** The request with two dashboards was about 90 kB; with the AmneziaWG dashboard it is 106 kB. `/mcp` takes about 1.6 MB, and DAPPMANAGER's MCP tool `dappnode_install_dev_package` is the same `packageInstallDev` call. `dev-release.py --transport` says which way a request has to go, and `--mcp` writes it as one stateless `tools/call`; the admin session is accepted there as well. DAPPMANAGER lists that tool only while "mutating MCP tools" are allowed on the node, a switch that is off by default. When it is off, `dev-install.sh` turns it on for the one call and off again, also when the call fails. On the test node no MCP API key exists, so nothing else could use the tools meanwhile; on a node that has one, turn the switch on yourself, or expect that window.
+
+- **DMS reads a package's targets and dashboards again only when its version changes.** The DMS manager keeps one record per package with the version it last imported. A reinstall at the same version leaves Prometheus scraping the old targets: moving the sing-box target from `exporters` to `singbox` showed as a target that was down until the manifest and the image tags went from 0.1.0 to 0.1.1. A real release always has a new version; in the dev loop, bump it whenever `prometheus-targets.json` or a dashboard changes. A bump with the same targets (0.1.1 to 0.1.2) leaves both targets up and both dashboards in place. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up.
+
+The package is listed under "My custom packages" (`dappnode.dnp.isDev`). Running the script again replaces the containers and keeps the volumes. The development path does not show the disclaimer and does not check a signature, so neither is tested by it.
+
+`dappnodesdk build` is still the release path, and still not part of the dev loop: it uploads to IPFS, and a node can only install the result once it can fetch that hash. `dappnodesdk` 0.3.56 was run in its test mode, on a copy of the package: `build --skip_save --skip_upload` passes its validation, builds the four images and assembles a release directory with every release file. That was before `awg` was added and has not been repeated with five. The upload, and an install from the hash it gives, have not been run.
+
+## Checked so far
+
+### Locally
+
+On Docker 29 (arm64).
+
+- `scripts/validate.py` passes, and so do DappNode's own published validators (`@dappnode/schemas` 0.1.21: manifest schema, setup-wizard schema, compose rules). All JSON files parse, and the shell scripts pass `bash -n`, `sh -n` and `shellcheck`.
+- The four images build from the pinned inputs for arm64, and cross-build for amd64. Both binaries report the pinned version on both architectures.
+- With empty volumes the four services start and stay up. `admin` answers on `:80` with the placeholder, `singbox` and `xray` idle, and both exporters answer on `/metrics`, the sing-box one from inside the idling `singbox` container.
+- `docker inspect` shows the intended user, `CapDrop: [ALL]`, no `CapAdd`, `no-new-privileges`, and the `deploy` limits as memory and CPU limits.
+- The shared volumes come out owned by uid 2000 whichever container is created first.
+- With hand-written configs on the `configs` volume:
+  - `singbox` and `xray` leave the gate within 10 seconds and start as uid 2000 with no effective capabilities. 443, 8388, 8389 and 2096 accept connections. Xray's stats API stays on localhost.
+  - The egress rules are in both runtime configs.
+  - Through a Shadowsocks-2022 client: a public site loads; the `admin` service by IP, the same service by name, `127.0.0.1` and `169.254.169.254` are all refused.
+  - The sing-box log on the `logs` volume carries user names and no destinations, and the exporter counts the connections per user from it.
+  - With a rendered config that asks for the Clash API on `0.0.0.0:9090` with its own secret, the runtime config has it on `127.0.0.1:9090` with this run's secret. Another container on the network is refused on 9090, a request on loopback without the secret gets 401, and the exporter's polls succeed. sing-box and the exporter both run as uid 2000 with no effective capabilities.
+  - With one Reality and one Shadowsocks-2022 connection held open across a poll, the exporter reports `singbox_protocol_connections` and `singbox_protocol_bytes_up` and `_down` for `vless/vless-reality-in` and for `shadowsocks/shadowsocks-in`.
+  - With a rendered Xray config that opens the API on `0.0.0.0:10085` under another tag, with `HandlerService`, and routes a second inbound to it: the runtime config has the API on `127.0.0.1:10085` with `StatsService` alone. Another container on the network is refused on 10085, the second inbound leads nowhere (its rule is gone, and the egress rules drop what dials loopback), and a `HandlerService` call on loopback answers `Unimplemented`.
+  - With a rendered Xray config that has no `api`, `stats` or `policy` at all, the snapshots on the `metrics` volume still carry the inbound's counters.
+  - With a config that is not JSON, the `xray` container says so and exits; Xray is not started on the previous run's copy.
+- Every service stops in about a second, idle or running.
+
+### On the test node
+
+DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public IP and no UPnP. Installed with `scripts/dev-install.sh`.
+
+- The four images build natively for amd64. DAPPMANAGER's validation accepts the manifest, the compose and the wizard, and all four containers start and stay up.
+- `docker inspect` on the node shows uid 2000 (`nobody` for `exporters`), `CapDrop: [ALL]`, no `CapAdd`, `no-new-privileges`, and the `deploy` limits as memory and CPU limits. The four volumes come up owned by uid 2000 and survive a reinstall.
+- `singbox` binds 443 and `admin` binds 80 as uid 2000 with no capability. `http://moav.public.dappnode` answers from another package's container; `admin` publishes no port.
+- **Reality passes traffic.** The control plane is a stub, so the server config was written by hand: MoaV's template cut down to the `vless-reality-in` inbound, with a key pair, a short id and one user generated by `sing-box generate` on the node. The client side is what MoaV's `generate-user.sh` writes for a user.
+  - A sing-box 1.14.6 client on another network, with a local SOCKS and HTTP port: `curl` through it reports the node's IP as the exit, and a direct `curl` reports the client's own.
+  - moav-client 1.5.0 (`proxy-core` and its sing-box) with the same share link: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. The dashboard itself was not looked at.
+- **Egress isolation through Reality, TCP.** `my.dappnode`, DAPPMANAGER by address on both DappNode networks, this package's `admin` by name and by address, DMS's Prometheus by name, `127.0.0.1` and `169.254.169.254` are all refused, while a public site loads.
+- **DMS.** The manager wrote both targets to Prometheus' `file_sd` directory and imported both dashboards, as `moav-public-singbox` and `moav-public-xray`, into a `moav.public dashboards` folder. Both targets are `up`. After Reality traffic, `singbox_user_connections{package="moav.public.dappnode.eth",user="…"}` returns the user's count from Prometheus and through Grafana's datasource, and `increase(…[5m])` follows it.
+- A `docker restart` of `singbox` used to leave the log unscrubbed (see "Added for DappNode"). With `/tmp` emptied at start, scrubbing is on after every restart and the file on the `logs` volume holds no destination.
+
+Since the sing-box exporter moved into `singbox` (installed as 0.1.1, over 0.1.0, volumes kept):
+
+- `singbox` runs sing-box and the exporter as uid 2000 with no effective capabilities; `exporters` mounts the `metrics` volume only. No `CLASH_*` value is in any container's environment. The runtime config has the Clash API on `127.0.0.1:9090`; from inside the container it answers 401 without the secret, and the host shows no listener on 9090 or 9102.
+- **Shadowsocks-2022 passes traffic.** The server config is the Reality one plus MoaV's template `shadowsocks-in` inbound (`2022-blake3-aes-128-gcm`, 8388, a server key and one user key from `sing-box generate rand` on the node). The client side is what MoaV's `generate-user.sh` writes for a user.
+  - A sing-box 1.14.6 client on another network, with a local mixed port: `curl` through it reports the node's IP as the exit, and a direct `curl` reports the client's own. The Reality client still does the same.
+  - moav-client 1.5.0 (`proxy-core` and sing-box 1.14.6) with the `ss://` share link: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. The dashboard itself was not looked at.
+- **Egress isolation through Shadowsocks-2022, TCP.** Each of these answers from inside the `singbox` container and is refused through the tunnel, while a public site loads: `my.dappnode`, DAPPMANAGER by address on both DappNode networks, this package's `admin` by name and by address, DMS's Prometheus and Grafana by name, this package's exporter by name and on loopback, `169.254.169.254`, and the Clash API as `127.0.0.1`, `localhost`, `0.0.0.0` and a public name that resolves to `127.0.0.1`.
+- **DMS, per protocol.** Both targets are `up`, the sing-box one now at `singbox.moav.public.dappnode:9102`, and both dashboards are still in the `moav.public dashboards` folder. With a download held open on each protocol, `singbox_protocol_connections{package="moav.public.dappnode.eth"}` and `singbox_protocol_bytes_down` return one series for `protocol="shadowsocks/shadowsocks-in"` and one for `protocol="vless/vless-reality-in"`, from Prometheus and through Grafana's datasource.
+
+Since the Xray stats API pin (installed as 0.1.2, over 0.1.1, volumes kept):
+
+- `xray` runs Xray as uid 2000 with no effective capabilities. The runtime config has `StatsService` alone, behind `api-in` on `127.0.0.1:10085`. From the `admin` container, `xray.moav.public.dappnode:10085` is refused and `:2096` accepts; the host shows no listener on 10085 or 9103. After `docker restart` the pinned copy is written again, 2096 is back within seconds and the snapshots resume.
+- **XHTTP passes traffic.** The server config is MoaV's `configs/xray/config.json.template` filled in by hand the way MoaV's bootstrap does it: port 2096, target `dl.google.com:443`, and the Reality key pair, short id and user of the Reality check, which MoaV reuses for XHTTP. The client side is the `vless://` share link MoaV's `xray_xhttp_link` writes for a user.
+  - An Xray 26.11.9 client on another network, with a local SOCKS and HTTP port: `curl` through it reports the node's IP as the exit, and a direct `curl` reports the client's own. The Reality and Shadowsocks-2022 clients still do the same.
+  - moav-client 1.5.0 (`proxy-core` and its Xray sidecar, 26.11.9) with the share link: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. The dashboard itself was not looked at.
+- **Egress isolation through XHTTP, TCP.** Each of these is refused through the tunnel while a public site loads: `my.dappnode`, DAPPMANAGER by address on both DappNode networks, this package's `admin` by name and by address, DMS's Prometheus and Grafana by name, both exporters by name, `169.254.169.254`, the node's private address, and the stats API as `127.0.0.1`, `localhost`, `0.0.0.0`, `::1` and a public name that resolves to `127.0.0.1`. From inside the `xray` container each of them answers, except the node's private address, where nothing listens on port 80, and `localhost` and `::1`, because the stats API listens on IPv4 only. An address is stopped by the routing rule and the connection closes at once. A name passes routing, is resolved by the `freedom` outbound and is stopped by its final rule, which holds the connection open (37 and 38 seconds in two tries) and then closes it without a byte; Xray's log names the address it resolved to.
+- **DMS, XHTTP.** Both targets are `up` and both dashboards are still in the `moav.public dashboards` folder. With a download held open on each protocol, `xray_inbound_download_bytes{package="moav.public.dappnode.eth",inbound="vless-xhttp-reality"}` and `xray_inbound_upload_bytes` return the XHTTP inbound's counters, `xray_user_connections` and `xray_user_download_bytes` return the user's, and `singbox_protocol_connections` and `singbox_protocol_bytes_down` still return one series for `shadowsocks/shadowsocks-in` and one for `vless/vless-reality-in`. From Prometheus and through Grafana's datasource.
+
+Since AmneziaWG (installed as 0.1.3, over 0.1.2, volumes kept; the install went through `/mcp`):
+
+- The five images build natively for amd64, and DAPPMANAGER's validation accepts the manifest, the compose and the wizard with `cap_add: NET_ADMIN` and the `/dev/net/tun` device. All five containers start and stay up, with no restarts.
+- `docker inspect` shows `awg` as `0:2000` with `CapAdd: [NET_ADMIN]`, `CapDrop: [ALL]`, `no-new-privileges` and the one device; the other four are as before. Every mount in the package is a named volume: no bind mounts.
+- **It is AmneziaWG, in userspace.** `awg --version` reports `amneziawg-tools v3.1.20260812`, `awg0` is a tun device (`tun type tun`), and an `amneziawg-go awg0` process holds it. The host has no AmneziaWG module. It does have `wireguard` loaded, for DappNode's own WireGuard package on 51820/udp; this package listens on 51821/udp and nothing else on the host.
+- The rendered config on `configs` is mode 640, uid and gid 2000, and root in `awg` reads it through the group. The pinned copy in `/etc/amneziawg` is mode 600 and the listen port is 51821. `ip_forward` is 1 in the container.
+- **AmneziaWG passes traffic.** The control plane is a stub, so the server config was written by hand, in the shape MoaV's `scripts/lib/amneziawg.sh` renders: a key pair, the AmneziaWG parameters (`Jc`, `Jmin`, `Jmax`, `S1` to `S4`, `H1` to `H4`) and one peer. The client side is a `.conf` in the shape MoaV writes for a user.
+  - A headless client on another network: `amneziawg-go` and `awg` from this package's `awg` image, built for arm64, in a container of its own, with the tunnel as that container's route to everything but the node. The client machine's own routes were not touched. A fetch through it reports the node's IP as the exit, over HTTP and over HTTPS, and a direct fetch from the same machine reports that machine's own. A 20 MB download through it arrives whole.
+  - moav-client 1.5.0 (`proxy-core` and its AmneziaWG sidecar) with the same `.conf`: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. One request, 25 seconds after a cold start of the client, did not; the next one, ten seconds later, did, and so did the first one after a restart of `proxy-core`. moav-client ships with `block_direct` off. The dashboard itself was not looked at.
+  - After a stop and a start of `awg`, and after the reinstall that replaced the container, the client is back through the tunnel within seconds, with nothing done on its side.
+- **Egress isolation through AmneziaWG, TCP and UDP.** Each of these answers from inside the `awg` container and gets no answer through the tunnel, while a public site loads: DAPPMANAGER by address on both DappNode networks and under a public name that resolves to it, this package's `admin`, DMS's Prometheus on both networks and Grafana, the three exporters, `169.254.169.254`, and the node's SSH on its two private addresses and on the `dncore_network` gateway address. Fourteen of fourteen. Over UDP, a DNS query to a public resolver is answered and one to DappNode's resolver (`bind`) is not, while the same query from inside `awg` is. The rules drop, so a blocked destination times out; it is not refused.
+- **The `awg` container's own addresses are not behind those rules.** A connection from a tunnelled client to the container's address on either DappNode network, or to its tunnel address, is refused because nothing listens there, not dropped: it is input to the container, and the rules sit on forwarding. That is why the exporter is not in `awg` ([Metrics](#metrics)), and why nothing may be added there that listens.
+- **DMS, AmneziaWG.** The manager wrote the third target and imported the third dashboard, `moav-public-amneziawg`, into the `moav.public dashboards` folder, and a reinstall at the same version left them there. All three targets are `up`. After the download, `amneziawg_peer_transfer_tx_bytes{package="moav.public.dappnode.eth",name="…"}` returns the peer's counter (22.7 MB after the 20 MB download) and `amneziawg_peer_transfer_rx_bytes` the other direction, from Prometheus and through Grafana's datasource; `increase(…[5m])` follows. Every series the dashboard asks for exists: those two, `amneziawg_peer_active`, `amneziawg_peer_latest_handshake_seconds` and `amneziawg_peers_total`.
+- What `exporters` can read on `awgmetrics` is the filtered state (interface, public keys, listen port, allowed addresses, last handshake, transfer) and the peer names with their public keys. No private key, no obfuscation parameter and no client endpoint is in either file. The host shows no listener on 9587.
+- `docker stop` of `awg` takes 0.6 seconds and exits 0. `amneziawg_peers_total` is 0 and the peer series are gone from the exporter within 10 seconds; after a start they are back.
+
+Not exercised: Snell on the node; UDP on sing-box and Xray, including 8388/udp (the Shadowsocks client multiplexes over TCP); IPv6 inside the AmneziaWG tunnel (the config is IPv4 only); more than one AmneziaWG peer, and a peer added while `awg` runs; `awg` on an arm64 node; an upload with `dappnodesdk` and an install from its hash; the moav-client dashboard.
+
+Observations about MoaV, not this package:
+
+- **The scrubbed log lags; the fix is [MoaV#403](https://github.com/MotherofallVPNs/MoaV/pull/403), open against `dev`.** The scrubber is `awk` reading a FIFO, `awk` is `mawk` in `debian:bookworm-slim`, and `mawk` fills a 4 kB block before it handles a line unless it is started with `-W interactive`. On the node, with the entrypoint this package pins (v2.5.2), five connections in a row left the log at 0 bytes and the per-user series empty. With the entrypoint from that pull request copied into the same container, every new connection moved `singbox_user_connections` within two seconds. The pinned file was put back: the fix reaches this package with the MoaV release that carries it, through the bump described under [Pins](#pins).
+- **Xray's access log keeps destinations; sing-box's log does not.** MoaV scrubs the sing-box log before it reaches the disk, so that no file pairs a user with what they connected to. Xray has no such step. MoaV's template sends the access log to the `metrics` volume for the exporter, and every line there carries the client's address, the destination host and port, and the user: seen on the node after the XHTTP check. The exporter uses the user and the client address from it and nothing else. The file is capped at 32 MiB, is readable by every user in the two containers that mount the volume, and is not in the backup. This is MoaV as released (v2.5.2, and `dev` today), so it is listed under [Open points](#open-points) and not changed here.
+- **MoaV's AmneziaWG entrypoint says "kernel mode" when it is not.** It starts `amneziawg-go awg0` in the background and keeps that PID. `amneziawg-go` without `-f` puts itself in the background, so that PID is gone at once, and a minute later the monitor loop logs `amneziawg-go exited but awg0 is still up (kernel module active)`. On the node the interface is a tun device, the daemon is running under another PID, and no AmneziaWG module is loaded. The message is wrong and nothing else follows from it here, except that MoaV's clean-up signals the PID that is gone; the daemon ends with the container.
+- MoaV's Xray template still sets `freedom`'s `domainStrategy`, which Xray 26.11.9 reports as deprecated and moves to `sockopt.domainStrategy` by itself at start. It works today.
+- The exporter learns traffic by polling the Clash API's open connections every 15 seconds, so a connection that opens and closes between two polls is not counted in the per-protocol series.
+- The exporter asks the Clash API for sing-box's version on its first poll and then every three hours. Here it starts before sing-box, so the first poll finds nothing listening and `singbox_version_info` is missing for the first three hours after a start. Nothing in MoaV's compose orders its exporter after sing-box either. A retry until the version is known would be a small change in MoaV's exporter; it is not made here.
+- A multiplexed client (MoaV's Shadowsocks-2022 bundle enables `h2mux`) opens one connection and carries its requests as streams. sing-box logs a stream without the user name, so `singbox_user_connections` counts multiplex sessions for such a client, not requests.
+
+## To check on the test node
+
+- [x] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
+- [ ] The disclaimer is shown as must-accept. The development install does not show it.
+- [x] 443 and 80 bind as uid 2000 with no capability.
+- [ ] The install fails cleanly when the HTTPS package already holds 443, and what the owner sees.
+- [ ] UPnP forwards 443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp and 51821/udp. The test node has a public IP and no UPnP; 443/tcp and 51821/udp are reachable from outside.
+- [x] Egress isolation over TCP against `my.dappnode`, other packages and both DappNode networks.
+- [ ] Egress isolation over UDP on sing-box, and against a LAN and a router. The test node has neither. Over UDP through AmneziaWG it holds against DappNode's resolver.
+- [x] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive a reinstall.
+- [ ] Backup and restore of `state` and `configs` as uid 2000.
+- [x] DMS imports the three dashboards as `moav-public-singbox`, `moav-public-xray` and `moav-public-amneziawg`, and the three targets are up.
+- [x] DAPPMANAGER accepts `cap_add: NET_ADMIN` and the `/dev/net/tun` device on `awg`, and the tunnel forwards with that capability alone.
+- [x] `deploy.resources.limits` shows up in `docker inspect`.
+- [x] `http://moav.public.dappnode` reaches the main service from inside DappNode's network, and `admin` publishes no port. Not tried over the owner's VPN.
+- [x] A native amd64 build.
+- [x] A build with `dappnodesdk`, in its test mode (no save, no upload).
+- [ ] An upload with `dappnodesdk`, and an install from the IPFS hash it gives.
+
+## Open points
+
+Marked `TODO(Shayan)` because they need a decision, not more code.
+
+- **TODO(Shayan): the control plane.** Everything in [CONTROL_PLANE.md](CONTROL_PLANE.md), starting with reuse or rewrite. Nothing else in this package can be finished before it.
+- **TODO(Shayan): UDP egress isolation against the capability ceiling.** sing-box routes a UDP session on its first packet; later packets can name any destination. MoaV closes that with an `iptables` filter in the container, which needs `NET_ADMIN`. The roadmap allows nothing beyond `NET_BIND_SERVICE` in this phase, so the filter is not installed, and MoaV's entrypoint logs a warning and carries on. DECISIONS, section 4, says the package does not ship without egress isolation. The choices are `NET_ADMIN` on `singbox`, no UDP in Phase 2 (drop 8388/udp), or accepting the gap. Xray checks every packet and is not affected.
+- **TODO(Shayan): the Xray access log.** It holds user, client address and destination for every XHTTP connection, on the `metrics` volume (see the observations above). `getting-started.md` tells the owner that the metrics do not include the sites users visit; that is true of the metrics and not of this file. The choices are a scrubber in MoaV's Xray entrypoint, as for sing-box (a core change); the same step in this package's entrypoint, which would then differ from MoaV; or accepting it and saying so to the owner. Xray's `log.maskAddress` hides the client address only.
+- **TODO(Shayan): Reality on 443.** The brief's default, kept here. DappNode's HTTPS package holds 443, and on a node that has it this package's install fails and rolls back. Still open as Q7 in DECISIONS.
+- **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
+- **TODO(Shayan): GeoIP.** MoaV downloads a country database with a separate updater container. The brief says to fold that into the entrypoints. Not done: it is an unpinned download at start. Country panels show `XX` until it is decided.
+- **TODO(Shayan): service keys.** `admin` and `exporters` are the names in DECISIONS, section 11, and they are generic as bare DNS names (RESEARCH-ANSWERS, Q4). `moav-snowflake` renamed its services for that reason. `exporters` holds the Xray and AmneziaWG exporters; whether the Xray one moves into `xray` the same way is open. Nothing forces it: the stats API is already read inside `xray`. The AmneziaWG one stays out of `awg`, which is root with `NET_ADMIN`.
+- **TODO(Shayan): wizard defaults.** One user at first start (MoaV's default) and a wizard maximum of 10, which is this scaffold's number. Depends on the target operator (DECISIONS, still open, Q2).
+- **TODO(Shayan): the `setpriv` shim.** A switch in MoaV's sing-box entrypoint to skip the privilege drop would remove it. That is a core change and needs sign-off.
+- **TODO(Shayan): author contact, licence, minimum DappNode version.** Same three as in `moav-snowflake`: no email in `author`, `MIT` with no LICENSE file in this repo, and `0.3.28` as the version the research was done against.
+- **Disclaimer wording.** `disclaimer.md` is our text. DappNode has been asked whether they require particular wording.
+- **Registry.** `public.dappnode.eth` is proposed and waiting on DappNode. A change to `dnp.dappnode.eth` shortens every alias and the dashboard uids.

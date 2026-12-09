@@ -1,0 +1,136 @@
+# Architecture
+
+How the `moav` DappNode package is put together, as it is in this tree. The build record, with every check that was made, is [moav/README.md](../moav/README.md).
+
+## One package, five services
+
+`moav.public.dappnode.eth` is one DappNode package, and a DappNode package is one compose project. It runs five containers: a controller, three protocol services and one exporter service. It needs no domain and no TLS certificate ("domainless"): every protocol in it either borrows the TLS identity of an existing website (Reality) or uses none.
+
+```
+                 internet
+                    |
+   443, 8388, 8389  |  2096        51821/udp
+        +-----------+-----+-------------+
+        v                 v             v
+   +---------+       +---------+   +---------+
+   | singbox |       |  xray   |   |   awg   |      protocol services
+   | + its   |       |         |   |         |      (the only published ports)
+   | exporter|       |         |   |         |
+   +----+----+       +----+----+   +----+----+
+        ^  configs (read-only)  ^       ^
+        +-----------+-----------+-------+
+                    |                         metrics      awgmetrics
+               +---------+                    (xray)         (awg)
+               |  admin  |  stub                 |             |
+               +---------+                       v             v
+                                              +-------------------+
+                                              |     exporters     |
+                                              +-------------------+
+
+   DMS scrapes singbox:9102, exporters:9103 and exporters:9587
+```
+
+| Service | What it runs | Runs as | Published ports | Inside DappNode only |
+|---|---|---|---|---|
+| `admin` (main service) | **Stub.** A static placeholder page. Meant to become the control plane: keys, users, configs, the admin page | uid 2000 | none | `:80`, as `http://moav.public.dappnode` |
+| `singbox` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter runs beside it | uid 2000 | 443/tcp, 8388/tcp, 8388/udp, 8389/tcp | exporter on `:9102` |
+| `xray` | Xray under MoaV's entrypoint: VLESS over XHTTP with Reality | uid 2000 | 2096/tcp | none |
+| `awg` | AmneziaWG, the userspace `amneziawg-go`, under MoaV's entrypoint | root, gid 2000 | 51821/udp | none |
+| `exporters` | MoaV's Xray exporter and its AmneziaWG exporter | `nobody` (65534) | none | `:9103`, `:9587` |
+
+Each service is reachable inside DappNode's network as `<service>.moav.public.dappnode`. The admin page is never published to the internet: every published port is forwarded by UPnP.
+
+Every service has `cap_drop: ALL` and `no-new-privileges`. `awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. The reasons, and why 443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
+
+### Volumes
+
+| Volume | Holds | Written by | Read by | In the backup |
+|---|---|---|---|---|
+| `state` | Keys and users (empty today) | `admin` | `admin` | yes |
+| `configs` | The server configs: `sing-box/config.json`, `xray/config.json`, `amneziawg/awg0.conf` | `admin` (nothing writes it today) | `singbox`, `xray`, `awg`, read-only | yes |
+| `logs` | sing-box's scrubbed log and its cache | `singbox` | `singbox` | no |
+| `metrics` | Xray's stats snapshots and access log | `xray` | `exporters`, read-only | no |
+| `awgmetrics` | AmneziaWG's filtered peer state and the peer names | `awg` | `exporters`, read-only | no |
+
+DappNode gives a package no network of its own: every package on a node shares the same two networks. So the services share data through these volumes, and every control API stays on `127.0.0.1` inside its own container.
+
+## How a protocol service starts
+
+MoaV renders its configs on the host and bind-mounts them. DappNode allows no bind mounts, so here a config arrives on the `configs` volume. Each protocol service has a thin `dappnode-entrypoint.sh` in front of MoaV's own, unmodified entrypoint:
+
+1. **Wait.** With no config on the volume the service idles. It does not exit, so there is no restart loop. It checks again every 10 seconds.
+2. **Pin.** When a config appears, the service makes a private runtime copy and overwrites the parts that must not be left to a rendered config (below). The copy on `configs` is not touched.
+3. **Hand over.** MoaV's entrypoint starts the daemon on that copy.
+
+A config is read once, at start. A changed config needs a restart of that service: nothing reloads yet (see [Control plane status](#control-plane-status)).
+
+What is pinned, whatever a rendered config says:
+
+| Service | Pinned | Why |
+|---|---|---|
+| all three | Egress isolation is on. It is not a setting | Users must not reach the owner's network |
+| `singbox` | The Clash API listens on `127.0.0.1:9090`, behind a secret made at every start and never stored | The API lists every client address next to its destination |
+| `singbox` | `/tmp` is emptied at every start | Otherwise a restart turns MoaV's log scrubbing off |
+| `xray` | The stats API is `StatsService` alone, on `127.0.0.1:10085` | With more services the API can add users and inbounds |
+| `awg` | `ListenPort = 51821`. `PostUp` and `PostDown` are never run | The package publishes that port and no other |
+| `awg` | The state handed to the exporter is filtered | The full state carries client addresses and the obfuscation parameters |
+
+## Egress isolation
+
+People who use the server reach the public internet and nothing else. Private ranges, carrier-grade NAT, link-local and loopback addresses, and DappNode's own networks (`172.33.0.0/16`, `10.20.0.0/24`) are blocked, by address and by a name that resolves to one. The rules come from MoaV's `scripts/lib/egress-isolation.sh`; the package only makes sure they cannot be switched off.
+
+It was checked over TCP through all four protocols on the test node, and over UDP through AmneziaWG. One gap is known: UDP through sing-box ([Known limitations](../README.md#known-limitations)).
+
+## Control plane status
+
+**The package-side control plane is not designed and not built.** [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) lists what is stubbed, nine requirements and nine open decisions. In short:
+
+| Part | State |
+|---|---|
+| `singbox`, `xray`, `awg`: start on a config, with the pins above | Built, checked on the test node |
+| Exporters, scrape targets, dashboards | Built, checked on the test node |
+| `admin` service | **Stub.** One static page. No keys, no users, no configs |
+| Setup wizard | The seven values are stored as environment on `admin`. **Nothing reads them** |
+| Keys and secrets generated in the container | Not built |
+| Server configs rendered to `configs` | Not built |
+| Users: add, revoke, list, client bundles | Not built |
+| Reload on a changed config, without Docker access | Not built. A restart of the service is needed |
+| Protocol toggles | Not built. A service idles only when it has no config |
+| Admin page with a login | Not built |
+| Public address for the client configs | Not built. The manifest declares no `globalEnvs` |
+
+So, as shipped, no config is ever written, the three protocol services idle, and the package relays nothing. Every end-to-end check so far used server configs written to the `configs` volume by hand, with the keys, the user and the client config made outside the package.
+
+One decision in that file is taken and built: the sing-box exporter runs inside the `singbox` container, so the Clash API never leaves localhost.
+
+## What comes from MoaV
+
+Nothing from MoaV is copied into this repo. The Dockerfiles fetch MoaV's entrypoints, its egress-isolation library and its exporters at the release named in `dappnode_package.json`, each checked against a SHA-256. The dashboards are derived from MoaV's by `moav/scripts/gen-dms-dashboards.py`.
+
+| Input | Version |
+|---|---|
+| MoaV | v2.5.2 |
+| sing-box | v1.14.6 |
+| Xray-core | v26.11.9 |
+| amneziawg-go | v3.1.20261116 |
+| amneziawg-tools | v3.1.20260812 |
+
+How each is pinned, and how to bump one: [moav/README.md, "Pins"](../moav/README.md#pins).
+
+## Not in the package
+
+- **WireGuard.** The package's tunnel is AmneziaWG only. It ships no WireGuard service, exporter, dashboard or toggle, and stays off 51820/udp, which belongs to DappNode's own WireGuard package. That package remains the owner's private way into the node.
+- **AmneziaWG over wstunnel and Telegram MTProxy.** Planned for the same package ([ROADMAP.md](ROADMAP.md), Phase 3). Not started.
+- **Anything that needs a domain or a certificate:** Trojan, Hysteria2, CDN-fronted connections, DNS tunnels. A later, separate design.
+- **Grafana and Prometheus.** Monitoring goes through DappNode's DMS package ([MONITORING.md](MONITORING.md)).
+
+## The relay packages
+
+Two more packages are planned as standalone installs. They donate bandwidth to a relay network; traffic does not leave from the operator's IP address, so they suit an operator who does not want to be an exit.
+
+| Package | What it is | State |
+|---|---|---|
+| `moav-snowflake.public.dappnode.eth` | A [Tor Snowflake](https://moav.sh/docs/protocols/#tor-snowflake) proxy with a cumulative exporter and a dashboard. Meant to replace DappNode's own Snowflake package | Developed separately from this tree. Its docs arrive with it, in `moav-snowflake/` |
+| `moav-conduit.public.dappnode.eth` | [Psiphon Conduit](https://moav.sh/docs/protocols/#psiphon-conduit) | Not started ([ROADMAP.md](ROADMAP.md), Phase 3) |
+
+They are separate packages because DappNode caps a compose file at 10 KB, and because a relay is useful on its own ([DECISIONS.md](DECISIONS.md), section 11).

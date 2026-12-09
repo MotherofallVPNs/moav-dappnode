@@ -1,0 +1,67 @@
+{
+  "name": "moav.public.dappnode.eth",
+  "version": "0.1.3",
+  "shortDescription": "Self-hosted censorship circumvention server",
+  "description": "Run a [MoaV](https://moav.sh) server on your DappNode for people you choose, so they can reach the open internet from a censored network. This first release needs no domain and no certificate. It carries Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, and AmneziaWG.\n\n**Your home connection is the exit.** The people you give access to browse from your IP address. Read the disclaimer before installing. If you only want to donate bandwidth without being an exit, install `moav-snowflake.public.dappnode.eth` instead.\n\nPeople who use the server cannot reach your home network, your DappNode or its other packages.\n\n**Setup is manual in this release.** The built-in setup that creates keys, users and client configurations is not finished; you place the server configurations on the package yourself, following the [install guide](https://github.com/MotherofallVPNs/moav-dappnode/blob/main/docs/INSTALL.md). With a configuration in place the package relays every protocol above.",
+  "type": "service",
+  "author": "MoaV Contributors (https://github.com/MotherofallVPNs)",
+  "license": "MIT",
+  "categories": ["Communications"],
+  "keywords": ["censorship", "circumvention", "proxy", "reality", "shadowsocks", "amneziawg", "moav"],
+  "architectures": ["linux/amd64", "linux/arm64"],
+  "mainService": "admin",
+  "upstream": [
+    {
+      "repo": "MotherofallVPNs/MoaV",
+      "version": "v2.5.2",
+      "arg": "MOAV_VERSION"
+    },
+    {
+      "repo": "SagerNet/sing-box",
+      "version": "v1.14.6",
+      "arg": "SINGBOX_VERSION"
+    },
+    {
+      "repo": "XTLS/Xray-core",
+      "version": "v26.11.9",
+      "arg": "XRAY_VERSION"
+    },
+    {
+      "repo": "amnezia-vpn/amneziawg-go",
+      "version": "v3.1.20261116",
+      "arg": "AMNEZIAWG_GO_VERSION"
+    },
+    {
+      "repo": "amnezia-vpn/amneziawg-tools",
+      "version": "v3.1.20260812",
+      "arg": "AWGTOOLS_VERSION"
+    }
+  ],
+  "requirements": {
+    "minimumDappnodeVersion": "0.3.28"
+  },
+  "backup": [
+    {
+      "name": "state",
+      "path": "/state",
+      "service": "admin"
+    },
+    {
+      "name": "configs",
+      "path": "/configs",
+      "service": "admin"
+    }
+  ],
+  "links": {
+    "ui": "http://moav.public.dappnode",
+    "homepage": "https://moav.sh",
+    "docs": "https://moav.sh/docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MotherofallVPNs/moav-dappnode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MotherofallVPNs/moav-dappnode/issues"
+  }
+}

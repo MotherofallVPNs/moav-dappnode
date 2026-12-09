@@ -1,0 +1,114 @@
+# Install and set up
+
+How the `moav` package gets onto a DappNode today, and what its settings mean.
+
+> **The package is not published.** It is in no DappNode registry and on no IPFS node, so it cannot be installed from the DAppStore. The one install path that exists is the development install below, which needs root on the node. It is meant for testing. As installed, the package relays nothing ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)).
+
+## What you need
+
+| | |
+|---|---|
+| DappNode | The manifest asks for 0.3.28 or later (`minimumDappnodeVersion`). That is the version the research was done against; it has not been tested as a lower bound |
+| DAPPMANAGER | 0.2.128 or later for the development install (`packageInstallDev`) |
+| Architecture | amd64 or arm64. The test node is amd64; `awg` has not run on an arm64 node |
+| Network | A public IP address. Behind carrier-grade NAT nobody can connect |
+| Free ports | 443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 51821/udp |
+| Host | `/dev/net/tun`, for the `awg` service |
+| Access | Root over SSH. On the node: `docker` with compose and buildx, `curl`, `python3` |
+| DMS | Optional. Without it the package runs the same and has no dashboards |
+
+The package was installed and checked on one test node: DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public IP address and no UPnP.
+
+**Port 443 and DappNode's HTTPS package.** That package holds 443. On a node that has it, this package cannot be installed as it stands: the install fails and DappNode rolls it back.
+
+## Install on a node
+
+Check the package first, on your own machine:
+
+```bash
+moav/scripts/validate.py                     # needs PyYAML
+moav/scripts/gen-dms-dashboards.py --check   # the committed dashboards match MoaV
+```
+
+Then copy the package to the node and run the install script there, as root:
+
+```bash
+rsync -a --delete moav/ root@<node>:/root/moav-build/
+ssh root@<node> /root/moav-build/scripts/dev-install.sh
+```
+
+Nothing is uploaded to IPFS and nothing is published. What `dev-install.sh` does:
+
+1. Builds the five images on the node with `docker compose build`, so they are native.
+2. Saves all five into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
+3. Uploads the tarball to DAPPMANAGER (`POST /upload`).
+4. Asks DAPPMANAGER to install it (`packageInstallDev`), with the manifest, the compose file and the setup wizard. `dev-release.py` first folds the release files into the manifest: the disclaimer, `getting-started.md`, the scrape targets and the dashboards. Without that step the package installs and DMS never hears of it.
+5. Prints the package's containers.
+
+**Large installs go through `/mcp`, not `/rpc`.** DAPPMANAGER's `/rpc` endpoint takes a request of 100 kB at most. The manifest carries the three dashboards, and with them the request is about 106 kB. So the script now sends the install to DAPPMANAGER's `/mcp` endpoint, which takes about 1.6 MB and runs the same install as the MCP tool `dappnode_install_dev_package`. It picks the endpoint by size: a request that fits still goes to `/rpc`.
+
+What that means on the node:
+
+- DAPPMANAGER offers that tool only while "mutating MCP tools" are allowed, a switch that is off by default. If it is off, the script turns it on for the one call and off again, also when the call fails. If it cannot turn it off again it says so, and you turn it off in the DappNode UI.
+- While the switch is on, anything that holds the node's MCP API key could use those tools. The test node has no such key. On a node that has one, turn the switch on yourself before running the script, or accept that window.
+- Every call needs an admin session. The script makes one from a secret that root on the node can read. It is kept in memory, is not written to disk, and expires after 15 minutes.
+
+What the development install does not do: it does not show the disclaimer, and it does not check a signature. Read [moav/disclaimer.md](../moav/disclaimer.md) yourself. It says that your home connection becomes the exit for the people you give access to.
+
+## After the install
+
+- The package is listed under "My custom packages", with five containers.
+- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
+- `singbox`, `xray` and `awg` are running and idle. Nothing listens on the published ports until a config exists.
+- If DMS is installed, three dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
+- The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md). It describes the package as it will behave once the control plane exists, and says so at the top.
+
+### Ports
+
+| Port | Protocol | Service |
+|---|---|---|
+| 443/tcp | Reality | `singbox` |
+| 8388/tcp and 8388/udp | Shadowsocks-2022 | `singbox` |
+| 8389/tcp | Snell | `singbox` |
+| 2096/tcp | XHTTP | `xray` |
+| 51821/udp | AmneziaWG | `awg` |
+
+DappNode forwards published ports through UPnP when the router supports it; otherwise forward them to the node by hand. UPnP forwarding of these ports has not been checked: the test node has none.
+
+**Do not change the host ports in the package's Network tab.** A package cannot learn a remapped port, and the client configs would point at the wrong one.
+
+## Settings
+
+`setup-wizard.json` defines seven fields. DappNode shows them under the package's **Config** tab.
+
+**In this version they are stored and not applied.** Each is kept as an environment value on the `admin` service, and nothing reads it. Switching a protocol off here does not stop it.
+
+| Field | Variable | Default | Accepts | Meaning |
+|---|---|---|---|---|
+| Reality | `ENABLE_REALITY` | `true` | `true`, `false` | Offer VLESS with Reality on 443/tcp |
+| XHTTP | `ENABLE_XHTTP` | `true` | `true`, `false` | Offer VLESS over XHTTP with Reality on 2096/tcp |
+| Shadowsocks-2022 | `ENABLE_SS` | `true` | `true`, `false` | Offer Shadowsocks-2022 on 8388, tcp and udp |
+| Snell | `ENABLE_SNELL` | `true` | `true`, `false` | Offer Snell v5 on 8389/tcp |
+| AmneziaWG | `ENABLE_AMNEZIAWG` | `true` | `true`, `false` | Offer AmneziaWG on 51821/udp |
+| Reality target | `REALITY_TARGET` | `dl.google.com:443` | `host:port` | The website Reality imitates. It must support TLS 1.3 and HTTP/2. Avoid very well-known sites; see [Choosing a Reality Target](https://moav.sh/docs/SETUP/#choosing-a-reality-target-sni) |
+| Users to create | `INITIAL_USERS` | `1` | 1 to 10 | How many users to create at first start. Keep it small: every user leaves from your home IP address |
+
+There is no password field, on purpose: every package on a DappNode can read another package's settings. The seven names are MoaV's own bootstrap inputs. Whether they stay is an open decision in [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).
+
+Egress isolation is not a setting. It is always on.
+
+## Update or reinstall
+
+Run `dev-install.sh` again. It replaces the containers and keeps the volumes.
+
+**Raise the version whenever `prometheus-targets.json` or a dashboard changes.** DMS reads a package's targets and dashboards again only when the package's version changes ([MONITORING.md](MONITORING.md#dms-reads-targets-again-only-on-a-version-change)). The version is in `dappnode_package.json` and in the five image tags in `docker-compose.yml`; `validate.py` fails if they disagree.
+
+## Trying the data plane
+
+To see traffic pass before the control plane exists, write the server configs to the `configs` volume by hand. [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) gives the paths, the owner and the modes, and what each config must contain. [CONNECTING.md](CONNECTING.md) covers the client side.
+
+To run the package on a workstation without a DappNode, see [moav/README.md, "Develop"](../moav/README.md#develop).
+
+## The release path
+
+`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).
