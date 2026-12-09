@@ -100,7 +100,7 @@ Reasoning in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md), Q1.
 
 ## 10. Repos and signing
 
-- Repos live under `MotherofallVPNs`, private for now.
+- Repos live under `MotherofallVPNs`.
 - Signing: a new, more secure ETH address will be created later, and we will request that it be added to DappNode's trusted list.
 
 ## 11. Packaging
@@ -128,7 +128,7 @@ Not choices so much as constraints DappNode imposes. Details and sources in [RES
 
 ## Still open
 
-With DappNode (see [DAPPNODE-OUTREACH.md](DAPPNODE-OUTREACH.md)):
+With DappNode (see [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md)):
 
 - Registry confirmation, and adding our signing key to the trusted list.
 - Store policy on a residential-exit proxy, and any required disclaimer wording.
