@@ -3,9 +3,9 @@
 #
 # MoaV renders the sing-box config on the host and bind-mounts it. DappNode has
 # no bind mounts, so the config arrives on the shared `configs` volume, written
-# by the package-side control plane. That control plane does not exist yet (see
-# ../CONTROL_PLANE.md). This script does the things that do not depend on it,
-# then hands over to MoaV's unmodified entrypoint:
+# by the package's control plane (`moav-admin`, see ../CONTROL_PLANE.md). This
+# script gates on that config, watches for a change, and does the rest, then
+# hands over to MoaV's unmodified entrypoint:
 #
 #   1. pins egress isolation on
 #   2. starts MoaV's sing-box exporter beside sing-box, on :9102
@@ -13,9 +13,13 @@
 #   4. empties /tmp, so that a restarted container scrubs its log again
 #   5. pins the Clash API to localhost, behind a secret made for this run
 #   6. pins the Reality inbound to the published port, 4443
+#   7. stops when the control plane changes this service's config, so that
+#      Docker starts it again on the new one
 set -eu
 
 CONFIG_FILE="${CONFIG_FILE:?set in the image}"
+# CONFIG_FILE is pointed at the pinned copy below; this is the one the control plane renders.
+SOURCE_CONFIG="$CONFIG_FILE"
 POLL_SECONDS=10
 
 log() { echo "[moav-singbox] $*"; }
@@ -84,25 +88,52 @@ fi
     done
 ) &
 
-# STUB(control-plane): start-up gate only.
-# TODO(control-plane): nothing here reacts to a config that changes after
-# start. MoaV's entrypoint copies the config once, so a new config needs a
-# container restart until the reload interface in ../CONTROL_PLANE.md is
-# decided and built. Protocol toggles are the same gap: with no config this
-# container idles; it cannot be told to idle while a config is present.
-if [ ! -s "$CONFIG_FILE" ]; then
-    log "no config at ${CONFIG_FILE}: the control plane has not rendered one"
+# Reload without Docker (docs/DESIGN-control-plane.md, 3.3). The control plane
+# writes /configs/.generation last, after every config it installs, and it
+# changes only when a config does. A change that touches this service's own
+# config ends it, cleanly: Docker's `restart: unless-stopped` starts it again,
+# and the code below pins the new config. A change to another service's config
+# is none of its business. The daemon is PID 1 here, and it stops on SIGTERM as
+# it does on `docker stop`.
+GENERATION_FILE=/configs/.generation
+WATCH_SECONDS=5
+generation_now() { cat "$GENERATION_FILE" 2>/dev/null || true; }
+config_sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || true; }
+watch_generation() {
+    while true; do
+        sleep "$WATCH_SECONDS"
+        now="$(generation_now)"
+        [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
+        if [ "$(config_sum "$SOURCE_CONFIG")" != "$START_SUM" ]; then
+            log "the config changed; stopping so that Docker starts this service again on the new one"
+            kill -TERM 1
+            return 0
+        fi
+        START_GENERATION="$now"
+    done
+}
+
+# The gate: nothing starts until the control plane has rendered this service's
+# config and the generation file that says the set is whole. A protocol that is
+# switched off has its config removed, and the service idles; it does not exit.
+ready() { [ -s "$SOURCE_CONFIG" ] && [ -s "$GENERATION_FILE" ]; }
+if ! ready; then
+    log "no config at ${SOURCE_CONFIG}, or no generation file: the control plane has not rendered them, or this protocol is off"
     log "idling; nothing listens on 4443, 8388 or 8389 until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
-    while [ ! -s "$CONFIG_FILE" ]; do
+    while ! ready; do
         sleep "$POLL_SECONDS" &
         wait "$!" || true
     done
     trap - TERM INT
     log "config found"
 fi
+# What the config is read in, taken before it is read: a change after this point
+# is seen by the watcher, and a change before it is in what is read.
+START_GENERATION="$(generation_now)"
+START_SUM="$(config_sum "$SOURCE_CONFIG")"
 
 # MoaV runs this container read-only with a tmpfs on /tmp, so /tmp is empty at
 # every start. DappNode accepts neither compose key, and a restart keeps the
@@ -128,10 +159,13 @@ PINNED_CONFIG=/tmp/sing-box-config.pinned.json
 if ! CLASH_LISTEN="$CLASH_LISTEN" CLASH_SECRET="$CLASH_SECRET" REALITY_PORT="$REALITY_PORT" jq \
     '.experimental.clash_api = {external_controller: env.CLASH_LISTEN, secret: env.CLASH_SECRET}
      | (.inbounds[]? | select(.type == "vless" and .tls.reality.enabled == true) | .listen_port) = (env.REALITY_PORT | tonumber)' \
-    "$CONFIG_FILE" > "$PINNED_CONFIG"; then
-    log "could not read ${CONFIG_FILE} as JSON; not starting"
+    "$SOURCE_CONFIG" > "$PINNED_CONFIG"; then
+    log "could not read ${SOURCE_CONFIG} as JSON; not starting"
     exit 1
 fi
 export CONFIG_FILE="$PINNED_CONFIG"
+
+# From here this is a child of sing-box, like the exporter loop above.
+watch_generation &
 
 exec /entrypoint.sh

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %} · Overview{% endblock %}
+{% block body %}
+{% if error %}<div class="banner banner-error"><span>{{ error }}</span></div>{% endif %}
+{% if not host %}
+<div class="banner banner-error"><span>DappNode has not told this package its public address, so bundles cannot be made. It is the global PUBLIC_IP.</span></div>
+{% endif %}
+
+<div class="stats">
+    <div class="stat">
+        <div class="stat-label">Protocols listening</div>
+        <div class="stat-val {% if snap.listening == snap.enabled and snap.enabled > 0 %}ok{% endif %}">{{ snap.listening }} of {{ snap.enabled }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Users</div>
+        <div class="stat-val">{{ users|length }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Public address</div>
+        <div class="stat-val" style="font-size:0.95rem;">{{ host or "unknown" }}</div>
+    </div>
+</div>
+
+<div class="section">
+    <div class="section-head"><h2>Protocols</h2></div>
+    <table>
+        <thead><tr><th>Protocol</th><th>Port</th><th>Served by</th><th>State</th></tr></thead>
+        <tbody>
+        {% for p in snap.protocols %}
+            <tr>
+                <td class="user-name">{{ p.name }}</td>
+                <td class="user-date">{{ p.port }}/{{ p.proto }}</td>
+                <td class="user-date">{{ p.service }}</td>
+                <td>
+                    <span class="svc-state">
+                    <span class="dot {% if p.state == 'listening' %}running{% elif p.state == 'off' %}stopped{% else %}starting{% endif %}"></span>
+                    {{ p.state }}{% if p.note %} <span class="user-date">· {{ p.note }}</span>{% endif %}{% if p.detail %} <span class="user-date">· {{ p.detail }}</span>{% endif %}
+                    </span>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="section">
+    <div class="section-head"><h2>Metrics</h2><span class="user-date">what DMS scrapes</span></div>
+    <div class="section-body">
+        <div class="svc-grid">
+        {% for e in snap.exporters %}
+            <div class="svc-card {% if e.up %}running{% else %}stopped{% endif %}">
+                <span class="dot {% if e.up %}running{% else %}stopped{% endif %}"></span>
+                <span class="svc-name">{{ e.name }}</span>
+                <span class="svc-port">:{{ e.port }}</span>
+            </div>
+        {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

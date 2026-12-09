@@ -3,9 +3,9 @@
 #
 # MoaV renders the AmneziaWG config on the host and bind-mounts it. DappNode
 # has no bind mounts, so the config arrives on the shared `configs` volume,
-# written by the package-side control plane. That control plane does not exist
-# yet (see ../CONTROL_PLANE.md). This script does the things that do not depend
-# on it, then runs MoaV's unmodified entrypoint:
+# written by the package's control plane (`moav-admin`, see
+# ../CONTROL_PLANE.md). This script gates on that config, applies a change to it
+# with `awg syncconf`, and does the rest, then runs MoaV's unmodified entrypoint:
 #
 #   1. pins egress isolation on
 #   2. publishes the interface state for the exporter, without the keys, the
@@ -14,6 +14,8 @@
 #   4. empties /tmp, where the previous run left a copy of the private key
 #   5. pins the listen port to the one the package publishes
 #   6. stops MoaV's entrypoint at once on `docker stop`
+#   7. applies a changed peer list to the running interface with `awg syncconf`,
+#      without dropping a tunnel (docs/DESIGN-control-plane.md, 3.3)
 set -eu
 
 # What the control plane renders, on the read-only `configs` volume.
@@ -32,6 +34,10 @@ STATE_FILE="$PUBLISH_DIR/awg-show.txt"
 NAMES_FILE="$PUBLISH_DIR/awg0.conf"
 POLL_SECONDS=10
 PUBLISH_SECONDS=5
+# The control plane writes this last, after every config it installs, and it
+# changes only when a config does.
+GENERATION_FILE=/configs/.generation
+WATCH_SECONDS=5
 
 log() { echo "[moav-awg] $*"; }
 
@@ -106,26 +112,26 @@ publish_state
     done
 ) &
 
-# STUB(control-plane): start-up gate only.
-# TODO(control-plane): nothing here reacts to a config that changes after
-# start. MoaV's entrypoint loads the config once, so a new peer needs a
-# container restart until the reload interface in ../CONTROL_PLANE.md is
-# decided and built (`awg syncconf` would do it without dropping tunnels).
-# Protocol toggles are the same gap: with no config this container idles; it
-# cannot be told to idle while a config is present.
-if [ ! -s "$SOURCE_CONFIG" ]; then
-    log "no config at ${SOURCE_CONFIG}: the control plane has not rendered one"
+# The gate: nothing starts until the control plane has rendered the config and
+# the generation file that says the set is whole. With AmneziaWG switched off
+# the config is removed, and the service idles; it does not exit.
+ready() { [ -s "$SOURCE_CONFIG" ] && [ -s "$GENERATION_FILE" ]; }
+if ! ready; then
+    log "no config at ${SOURCE_CONFIG}, or no generation file: the control plane has not rendered them, or this protocol is off"
     log "idling; nothing listens on ${LISTEN_PORT}/udp until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
-    while [ ! -s "$SOURCE_CONFIG" ]; do
+    while ! ready; do
         sleep "$POLL_SECONDS" &
         wait "$!" || true
     done
     trap - TERM INT
     log "config found"
 fi
+# What the config is read in, taken before it is read: a change after this point
+# is seen by the watcher, and a change before it is in what is read.
+START_GENERATION="$(cat "$GENERATION_FILE" 2>/dev/null || true)"
 
 # DappNode rejects the `sysctls` compose key, and /proc/sys is read-only in a
 # container even with NET_ADMIN. A new network namespace takes ip_forward from
@@ -149,7 +155,8 @@ find /tmp -mindepth 1 -delete
 # port at random, and with another one nothing is published where it listens.
 # `configs` is read-only here and is left alone. The copy holds the private
 # key, hence the umask; a copy left by the previous run is replaced or removed.
-if ! (
+# `pin_config <destination>` is also what the watcher below runs on a change.
+pin_config() (
     umask 077
     awk -v port="$LISTEN_PORT" '
         /^[[:space:]]*\[/ {
@@ -160,12 +167,82 @@ if ! (
         }
         interface && tolower($0) ~ /^[[:space:]]*listenport[[:space:]]*=/ { next }
         { print }
-    ' "$SOURCE_CONFIG" > "$PINNED_CONFIG"
-) || ! publish_names "$SOURCE_CONFIG"; then
+    ' "$SOURCE_CONFIG" > "$1"
+)
+if ! pin_config "$PINNED_CONFIG" || ! publish_names "$SOURCE_CONFIG"; then
     rm -f "$PINNED_CONFIG"
     log "could not read ${SOURCE_CONFIG}; not starting"
     exit 1
 fi
+
+# The same strip MoaV's entrypoint applies before `awg setconf`: the lines that
+# only `ip` and the shell script act on (Address, DNS, MTU, PostUp, PostDown)
+# are not for `awg`. `awg-quick strip` is not in this image.
+strip_config() {
+    awk '
+        /^[[:space:]]*\[Interface\]/ {section="i"; print; next}
+        /^[[:space:]]*\[Peer\]/      {section="p"; print; next}
+        /^[[:space:]]*$/             {print; next}
+        /^[[:space:]]*#/             {print; next}
+        section=="i" && /^[[:space:]]*(Address|DNS|MTU|PostUp|PostDown|SaveConfig)[[:space:]]*=/ {next}
+        {print}
+    ' "$1"
+}
+
+# Everything outside the [Peer] sections: the interface's own settings, which
+# `awg syncconf` does not carry into the running interface (the address and the
+# MTU are set by `ip`, once, at start).
+interface_part() {
+    awk '
+        /^[[:space:]]*\[/ { peer = (tolower($0) ~ /^[[:space:]]*\[peer\]/) }
+        !peer { print }
+    ' "$1"
+}
+
+# A peer added or removed in the config reaches the running interface here,
+# and no tunnel drops: `awg syncconf` makes the interface's peers match the
+# file's and leaves the rest alone. A change to anything else in the interface
+# (it is made once and kept, so it should not happen) or no config at all (the
+# protocol was switched off) ends the container, which Docker starts again.
+watch_generation() {
+    while true; do
+        sleep "$WATCH_SECONDS"
+        now="$(cat "$GENERATION_FILE" 2>/dev/null || true)"
+        [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
+        START_GENERATION="$now"
+        if [ ! -s "$SOURCE_CONFIG" ]; then
+            log "the config was removed; stopping so that Docker starts this service again, idle"
+            kill -TERM 1
+            return 0
+        fi
+        candidate="$PINNED_CONFIG.new"
+        if ! pin_config "$candidate"; then
+            rm -f "$candidate"
+            log "could not read ${SOURCE_CONFIG}; stopping so that Docker starts this service again"
+            kill -TERM 1
+            return 0
+        fi
+        if [ "$(interface_part "$candidate")" != "$(interface_part "$PINNED_CONFIG")" ]; then
+            rm -f "$candidate"
+            log "the interface section changed, which a running interface cannot take; stopping so that Docker starts this service again"
+            kill -TERM 1
+            return 0
+        fi
+        stripped="$PINNED_CONFIG.stripped"
+        if (umask 077; strip_config "$candidate" > "$stripped") && awg syncconf "$INTERFACE" "$stripped"; then
+            mv -f "$candidate" "$PINNED_CONFIG"
+            publish_names "$SOURCE_CONFIG" || true
+            log "the peers were updated on the running interface"
+        else
+            rm -f "$candidate"
+            log "awg syncconf failed; stopping so that Docker starts this service again"
+            rm -f "$stripped"
+            kill -TERM 1
+            return 0
+        fi
+        rm -f "$stripped"
+    done
+}
 
 # MoaV's entrypoint ends in a loop that sleeps in the foreground. A shell
 # handles a signal only once the command it waits for has returned, so as
@@ -174,6 +251,7 @@ fi
 # and the exporter is told the interface is gone.
 /entrypoint.sh &
 MOAV_PID=$!
+watch_generation &
 
 stop() {
     trap - TERM INT

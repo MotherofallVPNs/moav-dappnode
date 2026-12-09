@@ -1,0 +1,22 @@
+#!/bin/bash
+# `wg genkey` and `wg pubkey`, and nothing else, for MoaV's AmneziaWG library,
+# which calls them by name. X25519 keys are what WireGuard and AmneziaWG use,
+# and openssl makes them with no WireGuard tools installed; the work is done by
+# the helpers in MoaV's own lib/keys.sh (see its comment on why the output is
+# byte-identical to the real `wg`).
+set -eu
+source /app/lib/keys.sh
+case "${1:-}" in
+    genkey)
+        pair="$(_keys_openssl_keypair)" || exit 1
+        printf '%s\n' "$pair" | sed -n 1p
+        ;;
+    pubkey)
+        pub="$(_keys_openssl_pubkey "$(cat)")" || exit 1
+        printf '%s\n' "$pub"
+        ;;
+    *)
+        echo "wg: this stand-in does genkey and pubkey only" >&2
+        exit 1
+        ;;
+esac
