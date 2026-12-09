@@ -1,6 +1,6 @@
 # Design: the `moav` control plane on DappNode
 
-**Status: proposal, 2026-12-09. Not built. Supersedes the open decisions in [../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) once approved.**
+**Status: approved 2026-12-09, being built in the phases of section 5. Supersedes the open decisions in [../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).**
 
 The control plane is the part of the `moav` package that creates the server's keys, creates and revokes users, renders the server configs, hands each user a client bundle, and tells the running protocol services about a change. Today none of that exists in the package: the configs on the test node were written by hand. This is the design to build it.
 
@@ -25,7 +25,7 @@ One new piece of software, in the existing `moav-admin` service, and one small a
                           │                                      ▲
                           ▼                                      │ data-send: admin URL + password
  ┌──────────────────────────────────────────────────────────────────────┐
- │ moav-admin  (uid 2000, no caps, port 80 internal only)               │
+ │ moav-admin  (uid 2000, no caps, port 8443 internal only)             │
  │  • web UI + HTTP API (Python, FastAPI, as MoaV's admin)              │
  │  • bootstrap: keys → state/, render → configs/, users → bundles      │
  │  • MoaV's render + bundle libraries, fetched by SHA, run in-process  │
@@ -61,7 +61,7 @@ On every start `moav-admin` runs the same reconcile:
 3. **Render.** From state and the wizard toggles, render every enabled protocol's server config into `configs/`, write to a temp name, rename. A protocol that is switched off gets its config removed; its container goes back to idling on the existing gate.
 4. **Bundles.** Render each user's client bundle into `outputs/bundles/<user>/` with MoaV's `generate-user.sh` and `lib/moav-bundle.sh` (both already Docker-free): the `moav://` URL, the per-protocol files (`vless://`, `ss://`, AmneziaWG `.conf` plain and over wstunnel, the Telegram proxy link) and the README. Host is `PUBLIC_IP` by default, `HOSTNAME` (DappNode's dyndns name) if the owner picks it in the UI.
 5. **Generation.** Write `configs/.generation` with a new value.
-6. **Hand-off.** `data-send` two keys to DAPPMANAGER: `admin-url` (`http://moav.public.dappnode`) and, only on the start that created it, `admin-password`. The password is stored hashed in `state`; it can be rotated from the UI, and recovered by deleting `state/admin/password.hash` from the package's File Manager tab, which makes the next start mint and send a new one.
+6. **Hand-off.** `data-send` two keys to DAPPMANAGER: `admin-url` (`http://moav.public.dappnode:8443`) and, only on the start that created it, `admin-password`. The password is stored hashed in `state`; it can be rotated from the UI, and recovered by deleting `state/admin/password.hash` from the package's File Manager tab, which makes the next start mint and send a new one.
 
 ### 3.2 Users
 
@@ -86,7 +86,7 @@ The gate that already exists ("idle until a config appears") stays; the watcher 
 
 ### 3.5 Authentication and exposure
 
-- UI on port 80 of `moav-admin`, never host-mapped, never in `exposable`. Reachable from the owner's VPN/Wi-Fi/LAN only, like every DappNode package UI.
+- UI on port **8443** of `moav-admin` (the same container port MoaV's own admin uses; chosen over 80 so the package never competes with anything that assumes 80), never host-mapped, never in `exposable`. The manifest's `links.ui` carries the port. Reachable from the owner's VPN/Wi-Fi/LAN only, like every DappNode package UI.
 - HTTP Basic or a session cookie over that password; login rate-limited; bundles and the API need auth for every request. Other packages on the network can reach the port, which is why auth is mandatory from the first request.
 - Secrets never in env, logs or metrics. `state` is `0700`, uid 2000. The Reality private key leaves `state` only into the pinned config copies, as today.
 
@@ -115,8 +115,8 @@ The gate that already exists ("idle until a config appears") stays; the watcher 
 
 Each phase is verified on the test node the same way the protocols were: fresh install, no hand-written config, traffic through each protocol from a bundle the UI produced, egress isolation re-checked.
 
-## 6. Open points to settle before phase 1
+## 6. Points settled before phase 1
 
-1. `sing-box reload`: confirm it applies inbound user changes in the pinned sing-box version; otherwise exit-to-restart is the path (works today).
-2. Whether `outputs` should be a volume at all, or bundles rendered on demand into memory and served once. On-demand is simpler and leaves nothing extra on disk; the UI would regenerate on each view. Lean: on demand.
-3. UI stack: reuse MoaV's FastAPI admin templates (same look as the MoaV dashboard) or a smaller plain page. Lean: reuse the templates, drop the Docker-proxy and MahsaNet parts.
+1. **Reload.** Exit-to-restart is the primary path for sing-box, Xray and telemt. MoaV's own flow calls `sing-box reload` and falls back to a restart; the pinned sing-box has no reload subcommand of its own, so the end state is the same. The watcher tries `reload` only if the binary advertises it.
+2. **Bundles on demand.** No `outputs` volume. Bundles are rendered from `state` into memory when the owner opens or downloads them, so nothing beyond `state` and `configs` sits on disk or needs backing up.
+3. **UI.** Reuse MoaV's admin look (`admin/templates/dashboard.html` styling and layout, fetched by SHA) for new pages: overview and status, users, bundle view with QR, settings. The Docker-proxy status code and the MahsaNet parts are not carried over.
