@@ -80,7 +80,7 @@ COPY --chmod=755 dappnode-entrypoint.sh /dappnode-entrypoint.sh
 # whichever container Docker creates first. So every image that mounts a shared
 # volume carries the same owner on that directory: uid 2000 writes its stats
 # snapshots and access log, and `configs` (read-only here) stays writable for
-# the admin service.
+# the moav-admin service.
 RUN grep -q '^CONFIG_FILE="/etc/xray/config.json"$' /entrypoint.sh && \
     grep -q 'xray api statsquery -s 127.0.0.1:10085 ' /entrypoint.sh && \
     mkdir -p /configs /var/lib/moav-metrics && \

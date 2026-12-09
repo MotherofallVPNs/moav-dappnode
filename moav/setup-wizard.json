@@ -6,10 +6,10 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_REALITY",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Reality",
-      "description": "VLESS with Reality on port 443/tcp. It looks like an ordinary TLS connection to another website, and needs no domain of your own.\n\nIf your DappNode runs the HTTPS package, port 443 is already in use and this package cannot be installed next to it as it stands.",
+      "description": "VLESS with Reality on port 4443/tcp. It looks like an ordinary TLS connection to another website, and needs no domain of your own.\n\n443 would blend in best with ordinary HTTPS, but DappNode's HTTPS package holds 443, so the default is 4443. The port can change in a later release, once the control plane can carry it into client configs.",
       "required": true,
       "enum": ["true", "false"]
     },
@@ -18,7 +18,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_XHTTP",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "XHTTP",
       "description": "VLESS over XHTTP with Reality on port 2096/tcp, served by Xray.",
@@ -30,7 +30,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_SS",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Shadowsocks-2022",
       "description": "Shadowsocks-2022 on port 8388, tcp and udp.",
@@ -42,7 +42,7 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_SNELL",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Snell",
       "description": "Snell v5 on port 8389/tcp.",
@@ -54,10 +54,34 @@
       "target": {
         "type": "environment",
         "name": "ENABLE_AMNEZIAWG",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "AmneziaWG",
       "description": "AmneziaWG on port 51821/udp: a WireGuard tunnel made harder to recognise. It is separate from DappNode's own WireGuard, which stays your private way into the node.",
+      "required": true,
+      "enum": ["true", "false"]
+    },
+    {
+      "id": "ENABLE_TELEMT",
+      "target": {
+        "type": "environment",
+        "name": "ENABLE_TELEMT",
+        "service": "moav-admin"
+      },
+      "title": "Telegram MTProxy",
+      "description": "A Telegram proxy on port 993/tcp, for people whose Telegram is blocked. Each user gets a `tg://proxy` link that Telegram opens in one tap. It carries Telegram traffic only, and looks like a TLS connection to the domain below.",
+      "required": true,
+      "enum": ["true", "false"]
+    },
+    {
+      "id": "ENABLE_WSTUNNEL",
+      "target": {
+        "type": "environment",
+        "name": "ENABLE_WSTUNNEL",
+        "service": "moav-admin"
+      },
+      "title": "AmneziaWG over wstunnel",
+      "description": "AmneziaWG wrapped in a WebSocket on port 8080/tcp, for networks that block UDP. It reaches only the package's own AmneziaWG service. A user needs the AmneziaWG config and the wstunnel command that goes with it. It has no encryption of its own beyond AmneziaWG's, and needs no domain.",
       "required": true,
       "enum": ["true", "false"]
     },
@@ -66,7 +90,7 @@
       "target": {
         "type": "environment",
         "name": "REALITY_TARGET",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Reality target",
       "description": "The website Reality imitates, as `host:port`. It must support TLS 1.3 and HTTP/2. The default is `dl.google.com:443`.\n\nAvoid very well-known sites: censors look at those first. See [Choosing a Reality Target](https://moav.sh/docs/SETUP).",
@@ -75,11 +99,24 @@
       "patternErrorMessage": "Enter a host name and a port, such as dl.google.com:443"
     },
     {
+      "id": "TELEMT_TLS_DOMAIN",
+      "target": {
+        "type": "environment",
+        "name": "TELEMT_TLS_DOMAIN",
+        "service": "moav-admin"
+      },
+      "title": "Telegram proxy front domain",
+      "description": "The website the Telegram proxy imitates, as a host name with no port. It must serve TLS 1.3 on port 443. The default is `dl.google.com`.\n\nAvoid very well-known sites: censors look at those first.",
+      "required": true,
+      "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$",
+      "patternErrorMessage": "Enter a host name, such as dl.google.com"
+    },
+    {
       "id": "INITIAL_USERS",
       "target": {
         "type": "environment",
         "name": "INITIAL_USERS",
-        "service": "admin"
+        "service": "moav-admin"
       },
       "title": "Users to create",
       "description": "How many users to create at first start. Each one gets its own configuration to hand to one person. The default is 1 and the highest value here is 10.\n\nKeep it small. Everyone you give access to browses from your home IP address.",

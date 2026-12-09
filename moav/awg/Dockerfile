@@ -113,7 +113,7 @@ RUN grep -q '^CONFIG_FILE="/etc/amneziawg/awg0.conf"$' /entrypoint.sh && \
 # A new named volume takes the ownership of the directory it is mounted on, in
 # whichever container Docker creates first. So every image that mounts a shared
 # volume carries the same owner on that directory: `configs` (read-only here)
-# stays writable for the admin service, and `awgmetrics` belongs to root, the
+# stays writable for the moav-admin service, and `awgmetrics` belongs to root, the
 # only writer.
 RUN mkdir -p /configs /var/lib/moav-awg && \
     chown 2000:2000 /configs && \

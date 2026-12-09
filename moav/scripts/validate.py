@@ -19,45 +19,66 @@ import yaml
 PKG = Path(__file__).resolve().parent.parent
 
 PACKAGE_NAME = "moav.public.dappnode.eth"
-MAIN_SERVICE = "admin"
+MAIN_SERVICE = "moav-admin"
 # docs/ROADMAP.md, Phase 2, and docs/brief.md, B.3. Host port == container port.
 PORTS = {
-    "admin": [],
-    "singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
-    "xray": ["2096:2096/tcp"],
-    "awg": ["51821:51821/udp"],
-    "exporters": [],
+    "moav-admin": [],
+    "moav-singbox": ["4443:4443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
+    "moav-xray": ["2096:2096/tcp"],
+    "moav-telemt": ["993:993/tcp"],
+    "moav-wstunnel": ["8080:8080/tcp"],
+    "moav-awg": ["51821:51821/udp"],
+    "moav-exporters": [],
 }
 # docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE. Phase 3 adds
-# NET_ADMIN and the tun device, for AmneziaWG and for nothing else.
+# NET_ADMIN and the tun device, for AmneziaWG and for nothing else. `moav-telemt`
+# is the one service that asks for NET_BIND_SERVICE; it binds 993 without it,
+# see README, "Capabilities".
 CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
-CAP_ADD = {"awg": ["NET_ADMIN"]}
-DEVICES = {"awg": ["/dev/net/tun:/dev/net/tun"]}
+CAP_ADD = {"moav-awg": ["NET_ADMIN"], "moav-telemt": ["NET_BIND_SERVICE"]}
+DEVICES = {"moav-awg": ["/dev/net/tun:/dev/net/tun"]}
 # Who each service runs as. The Xray and AmneziaWG exporters run as nobody; the
 # sing-box exporter runs inside `singbox`, as that container's user. `awg` is
 # root, because Docker gives an added capability to root only, with the gid
 # that reads the configs volume.
 RUN_AS = {
-    "admin": "2000:2000",
-    "singbox": "2000:2000",
-    "xray": "2000:2000",
-    "awg": "0:2000",
-    "exporters": "65534:65534",
+    "moav-admin": "2000:2000",
+    "moav-singbox": "2000:2000",
+    "moav-xray": "2000:2000",
+    "moav-telemt": "2000:2000",
+    "moav-wstunnel": "2000:2000",
+    "moav-awg": "0:2000",
+    "moav-exporters": "65534:65534",
 }
 # Ports an image exposes on DappNode's network without publishing them on the
-# host: the admin page and the three exporters.
+# host: the admin page and the four exporters.
 INTERNAL_PORTS = {
-    "admin": {("80", "tcp")},
-    "singbox": {("9102", "tcp")},
-    "xray": set(),
-    "awg": set(),
-    "exporters": {("9103", "tcp"), ("9587", "tcp")},
+    "moav-admin": {("80", "tcp")},
+    "moav-singbox": {("9102", "tcp")},
+    "moav-xray": set(),
+    "moav-telemt": {("9104", "tcp")},
+    "moav-wstunnel": set(),
+    "moav-awg": set(),
+    "moav-exporters": {("9103", "tcp"), ("9587", "tcp")},
 }
 # The services that read a config from the configs volume.
-PROTOCOL_SERVICES = ("singbox", "xray", "awg")
+PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-telemt", "moav-wstunnel", "moav-awg")
+# The ones whose MoaV entrypoint has an EGRESS_ISOLATION switch, pinned on.
+# `moav-telemt` has none: a telemt client cannot name a destination (README,
+# "Capabilities"). `moav-wstunnel` has none either: its isolation is
+# --restrict-to, one destination, AmneziaWG's own port.
+EGRESS_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
+# telemt's API and raw metrics: control endpoints, so localhost only (docs/
+# DECISIONS.md, section 12). The exporter that polls the API runs in `moav-telemt`.
+TELEMT_API_LISTEN, TELEMT_METRICS_LISTEN, TELEMT_PORT = "127.0.0.1:9091", "127.0.0.1:9090", "993"
+# wstunnel forwards to AmneziaWG's pinned port and to nothing else.
+WSTUNNEL_PORT = "8080"
+WSTUNNEL_RESTRICT = "moav-awg.moav.public.dappnode:51821"
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
+# Reality's published port. Not 443: DappNode's HTTPS package holds it (docs/DECISIONS.md, section 13).
+REALITY_PORT = "4443"
 # Xray's stats API, the same rule. MoaV's Xray entrypoint queries this address
 # and publishes what it reads on the metrics volume.
 XRAY_API_LISTEN, XRAY_API_PORT = "127.0.0.1", "10085"
@@ -284,7 +305,11 @@ def check_dockerfiles(manifest, compose):
             if "https://" in add:
                 check(re.search(r"--checksum=sha256:[a-f0-9]{64}", add), f"{service}: a remote ADD has no --checksum")
         check(not re.search(r"\b(curl|wget)\b", re.sub(r"^#.*$", "", text, flags=re.M)), f"{service}: download with ADD --checksum, not curl or wget")
-        check(not re.search(r"^\s*(RUN .*)?pip3? install", text, re.M), f"{service}: no unpinned pip installs")
+        for install in re.findall(r"^\s*(?:RUN )?(pip3? install.*)$", text, re.M):
+            check(
+                "--require-hashes" in install and "--only-binary=:all:" in install,
+                f"{service}: a pip install must pin by hash (--require-hashes --only-binary=:all:)",
+            )
 
         users = re.findall(r"^USER (\S+)$", text, re.M)
         check(users and users[-1] == RUN_AS[service], f"{service}: the image must end as USER {RUN_AS[service]}")
@@ -299,8 +324,8 @@ def check_dockerfiles(manifest, compose):
             f"{service}: EXPOSE in the Dockerfile must be the compose ports plus {sorted(INTERNAL_PORTS[service])}",
         )
 
-    for service in PROTOCOL_SERVICES:
-        entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
+    for service in EGRESS_SERVICES:
+        entrypoint = (PKG / service.removeprefix("moav-") / "dappnode-entrypoint.sh").read_text()
         check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
 
     entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
@@ -335,6 +360,13 @@ def check_dockerfiles(manifest, compose):
         "singbox: the entrypoint must start MoaV's sing-box exporter with this run's Clash API secret",
     )
     check(not re.search(r"^export CLASH_(SECRET|TOKEN)\b", code, re.M), "singbox: the Clash API secret must not be exported")
+    # The Reality inbound listens on the published port, whatever is rendered.
+    check(
+        re.search(rf"^REALITY_PORT={REALITY_PORT}$", code, re.M)
+        and PORTS["moav-singbox"][0] == f"{REALITY_PORT}:{REALITY_PORT}/tcp"
+        and 'select(.type == "vless" and .tls.reality.enabled == true) | .listen_port) = (env.REALITY_PORT | tonumber)' in code,
+        f"singbox: the entrypoint must pin the Reality inbound's listen_port to the published port, {REALITY_PORT}",
+    )
     for service in compose["services"]:
         check(
             not re.search(r"\bCLASH_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)),
@@ -378,7 +410,7 @@ def check_dockerfiles(manifest, compose):
         -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
         "xray: the entrypoint must write the pinned config, then run MoaV's entrypoint",
     )
-    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "xray"), flags=re.M)
+    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-xray"), flags=re.M)
     check(
         f"grep -q 'xray api statsquery -s {XRAY_API_LISTEN}:{XRAY_API_PORT} ' /entrypoint.sh" in xray_image,
         "xray: the build must fail if MoaV's entrypoint stops querying the pinned stats API address",
@@ -389,18 +421,177 @@ def check_dockerfiles(manifest, compose):
     )
 
     check_awg(compose)
+    check_telemt(compose)
+    check_wstunnel(compose)
 
     # Each exporter where its data is: sing-box's with sing-box, Xray's and
     # AmneziaWG's reading what their containers publish on a volume.
-    check("/app/singbox/main.py" in dockerfile(compose, "singbox"), "singbox: the image must carry MoaV's sing-box exporter")
+    check("/app/singbox/main.py" in dockerfile(compose, "moav-singbox"), "singbox: the image must carry MoaV's sing-box exporter")
     check(
-        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "exporters"), flags=re.M),
+        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "moav-exporters"), flags=re.M),
         "exporters: the sing-box exporter lives in the singbox image",
     )
     check(
-        mounts(compose["services"]["exporters"])
-        == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True)},
-        "services.exporters: mounts the metrics and awgmetrics volumes, read-only, and nothing else",
+        mounts(compose["services"]["moav-exporters"])
+        == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True), "/geoip": ("geoip", False)},
+        "services.moav-exporters: mounts metrics and awgmetrics read-only and geoip, which it writes, and nothing else",
+    )
+    check_geoip(compose)
+
+
+def check_telemt(compose):
+    """telemt: the config it reads, the two control endpoints, the exporter beside it."""
+    entrypoint = (PKG / "telemt" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-telemt"), flags=re.M)
+
+    check(
+        re.search(r"^SOURCE_CONFIG=/configs/telemt/config\.toml$", code, re.M)
+        and re.search(r"^PINNED_CONFIG=/etc/telemt/config\.toml$", code, re.M),
+        "telemt: the entrypoint must read the configs volume and write the pinned copy where MoaV's entrypoint reads",
+    )
+    check(
+        "ln -s" not in image and re.search(r"mkdir -m 700 /etc/telemt\b", image),
+        "telemt: /etc/telemt must be the container's own directory, mode 700, not a link into configs",
+    )
+    # The API and the raw metrics stay on localhost, and the API read-only.
+    check(
+        re.search(rf"^API_LISTEN={re.escape(TELEMT_API_LISTEN)}$", code, re.M)
+        and re.search(rf"^METRICS_LISTEN={re.escape(TELEMT_METRICS_LISTEN)}$", code, re.M),
+        f"telemt: the entrypoint must fix the API at {TELEMT_API_LISTEN} and the raw metrics at {TELEMT_METRICS_LISTEN}",
+    )
+    check(
+        'print "listen = \\"" api "\\""' in code
+        and 'print "read_only = true"' in code
+        and 'print "metrics_listen = \\"" metrics "\\""' in code
+        and re.search(r"\(enabled\|listen\|whitelist\|read_only\|auth_header\)", code)
+        and re.search(r"\(port\|metrics_port\|metrics_listen\|metrics_whitelist\)", code)
+        and 'print "show = []"' in code
+        and 'print "beobachten = false"' in code
+        and 'table == "[general]" && /^[[:space:]]*beobachten[[:space:]]*=/' in code
+        and 'table == "[general.links]" && /^[[:space:]]*show[[:space:]]*=/' in code
+        and re.search(r"^/\^\[\[:space:\]\]\*show_link\[\[:space:\]\]\*=/ \{ next \}$", code, re.M),
+        "telemt: the entrypoint must overwrite the rendered config's API and metrics binds, make the API read-only, show no links in the log, and keep no per-address observation",
+    )
+    check(
+        re.search(rf'-v port="\$LISTEN_PORT"', code) and re.search(rf"^LISTEN_PORT={TELEMT_PORT}$", code, re.M)
+        and PORTS["moav-telemt"] == [f"{TELEMT_PORT}:{TELEMT_PORT}/tcp"],
+        "telemt: the entrypoint must pin the listen port to the published one",
+    )
+    check(
+        re.search(r'^export TELEMT_API_URL="http://\$\{API_LISTEN\}"$', code, re.M)
+        and re.search(r"^\s*python3 -u /app/exporter/main\.py", code, re.M),
+        "telemt: the entrypoint must start MoaV's telemt exporter on the address it pins the API to",
+    )
+    check(
+        re.search(r"^umask 077$", code, re.M)
+        and [code.find(s) for s in ("umask 077\n", '> "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n")]
+        == sorted(code.find(s) for s in ("umask 077\n", '> "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n"))
+        and code.rstrip().endswith("exec /entrypoint.sh"),
+        "telemt: the entrypoint must set umask 077, write the pinned config, then run MoaV's entrypoint",
+    )
+    for needle, what in (
+        ("""grep -q '^CONFIG_FILE="/etc/telemt/config.toml"$' /entrypoint.sh""", "reading /etc/telemt/config.toml"),
+        ("""grep -q '^exec su-exec moav telemt "\\$CONFIG_FILE"$' /entrypoint.sh""", "ending in the one su-exec call"),
+    ):
+        check(needle in image, f"telemt: the build must fail if MoaV's entrypoint stops {what}")
+    check(
+        not re.search(r"\bTELEMT_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, "moav-telemt"), flags=re.M).replace("TELEMT_VERSION", "")),
+        "telemt: no TELEMT_* in the image environment; the entrypoint owns the API address",
+    )
+    for service in compose["services"]:
+        check(
+            not any(key.startswith("TELEMT_API") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no TELEMT_API* in the compose environment",
+        )
+
+
+def check_wstunnel(compose):
+    """wstunnel: the one destination it may forward to, the path secret, plain ws:// on the published port."""
+    entrypoint = (PKG / "wstunnel" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-wstunnel"), flags=re.M)
+    spec = compose["services"]["moav-wstunnel"]
+
+    # --restrict-to is what keeps this from being a generic forwarder: AmneziaWG's
+    # listener, by the awg service's alias, and nothing else.
+    check(
+        re.search(rf"^export WSTUNNEL_RESTRICT={re.escape(WSTUNNEL_RESTRICT)}$", code, re.M),
+        f"wstunnel: the entrypoint must pin the one destination to {WSTUNNEL_RESTRICT}",
+    )
+    check(
+        WSTUNNEL_RESTRICT == f"moav-awg.{short_name(PACKAGE_NAME)}.dappnode:{AWG_PORT}",
+        "wstunnel: the destination must be the moav-awg alias and AmneziaWG's pinned port",
+    )
+    check(
+        re.search(rf"^export WSTUNNEL_LISTEN=0\.0\.0\.0:{WSTUNNEL_PORT}$", code, re.M)
+        and re.search(r"^export DOMAIN=$", code, re.M)
+        and re.search(r"^export RUST_LOG=warn$", code, re.M)
+        and PORTS["moav-wstunnel"] == [f"{WSTUNNEL_PORT}:{WSTUNNEL_PORT}/tcp"],
+        "wstunnel: the entrypoint must pin plain ws:// on the published port, with no domain, and the log at warn",
+    )
+    check(
+        re.search(r"^SOURCE_SECRET=/configs/wstunnel/path\.secret$", code, re.M)
+        and re.search(r"^PINNED_SECRET=/state/keys/wstunnel-path\.secret$", code, re.M)
+        and "grep -Eq '^[A-Za-z0-9_-]{16,128}$'" in code,
+        "wstunnel: the entrypoint must read the path secret from configs, check its shape, and write it where MoaV's entrypoint reads",
+    )
+    check(
+        [code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"', "\nexec /entrypoint.sh\n")]
+        == sorted(code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"', "\nexec /entrypoint.sh\n"))
+        and -1 not in [code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"')]
+        and code.rstrip().endswith("exec /entrypoint.sh"),
+        "wstunnel: the entrypoint must set umask 077, write the pinned secret, then run MoaV's entrypoint",
+    )
+    for needle, what in (
+        ("""grep -q '^    exec setpriv --reuid=moav --regid=moav --init-groups /app/wstunnel "\\$@"$' /entrypoint.sh""", "ending in the one setpriv call"),
+        ("""grep -q '^\\[ -f /state/keys/wstunnel-path.secret \\] && SECRET=""", "reading the path secret from /state/keys"),
+        ("""grep -q '^set -- server --restrict-to "\\$WSTUNNEL_RESTRICT"$' /entrypoint.sh""", "passing --restrict-to"),
+    ):
+        check(needle in image, f"wstunnel: the build must fail if MoaV's entrypoint stops {what}")
+    # No capability, no device, and only the configs volume, read-only.
+    check(not spec.get("cap_add") and not spec.get("devices"), "services.moav-wstunnel: no cap_add and no devices; 8080 is not a privileged port")
+    check(
+        mounts(spec) == {"/configs": ("configs", True)},
+        "services.moav-wstunnel: mounts the configs volume read-only and nothing else",
+    )
+    check(
+        not re.search(r"^\s*ENV\b.*\bWSTUNNEL_\w+=", dockerfile(compose, "moav-wstunnel"), flags=re.M),
+        "wstunnel: no WSTUNNEL_* in the image environment; the entrypoint owns the destination",
+    )
+    for service in compose["services"]:
+        check(
+            not any(key.startswith(("WSTUNNEL_", "DOMAIN", "RUST_LOG")) for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no WSTUNNEL_*, DOMAIN or RUST_LOG in the compose environment",
+        )
+
+
+def check_geoip(compose):
+    """GeoIP: one writer, `moav-exporters`; every exporter that looks up countries reads."""
+    check(mounts(compose["services"]["moav-singbox"]).get("/geoip") == ("geoip", True), "singbox: /geoip must be the geoip volume, read-only")
+    writers = [s for s, spec in compose["services"].items() if mounts(spec).get("/geoip") == ("geoip", False)]
+    check(writers == ["moav-exporters"], f"the geoip volume has one writer, moav-exporters; found {writers}")
+    for service in ("moav-singbox", "moav-exporters"):
+        check(
+            not any(key.startswith("GEOIP") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no GEOIP_* in the compose environment; the database path is MoaV's default",
+        )
+        image = re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)
+        check(re.search(r"chown 65534:65534 /geoip\b", image), f"{service}: /geoip must be owned by nobody in the image, whichever container creates the volume")
+        check("import geoip, maxminddb" in image, f"{service}: the build must check that MoaV's geoip.py and maxminddb import")
+    entrypoint = re.sub(r"^\s*#.*$", "", (PKG / "exporters" / "entrypoint.sh").read_text(), flags=re.M)
+    check(
+        "GEOIP_DB=/geoip/dbip-country-lite.mmdb" in entrypoint and "python -u /app/geoip-update.py" in entrypoint,
+        "exporters: the entrypoint must run the GeoIP updater on MoaV's database path",
+    )
+    updater = (PKG / "exporters" / "geoip-update.py").read_text()
+    check(
+        "https://download.db-ip.com/free/dbip-country-lite-{}.mmdb.gz" in updater and "os.replace(TMP, DB)" in updater,
+        "exporters: the updater must fetch DB-IP's monthly file and replace the old one by rename",
+    )
+    check(
+        re.search(r"maxminddb==\S+ \\\n(\s+--hash=sha256:[a-f0-9]{64}( \\)?\n?)+", (PKG / "exporters" / "requirements.txt").read_text()),
+        "exporters: maxminddb must be pinned by hash in requirements.txt",
     )
 
 
@@ -408,7 +599,7 @@ def check_awg(compose):
     """AmneziaWG: the listen port, what leaves the container, and the stop."""
     entrypoint = (PKG / "awg" / "dappnode-entrypoint.sh").read_text()
     code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
-    image = re.sub(r"^#.*$", "", dockerfile(compose, "awg"), flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-awg"), flags=re.M)
 
     # MoaV's entrypoint reads a fixed path, so the pinned copy is written
     # there; `configs` is read-only and cannot hold it.
@@ -429,7 +620,7 @@ def check_awg(compose):
         and re.search(r"listenport\[\[:space:\]\]\*=/ \{ next \}", code),
         f"awg: the entrypoint must replace the rendered config's ListenPort with {AWG_PORT}",
     )
-    check(PORTS["awg"] == [f"{AWG_PORT}:{AWG_PORT}/udp"], "awg: the published port must be the pinned listen port")
+    check(PORTS["moav-awg"] == [f"{AWG_PORT}:{AWG_PORT}/udp"], "awg: the published port must be the pinned listen port")
 
     # What the exporter reads is written here, filtered. `awg show` in full
     # carries the obfuscation parameters, the client addresses and, with header
@@ -440,7 +631,7 @@ def check_awg(compose):
     )
     check(
         re.search(rf"^PUBLISH_DIR={re.escape(AWG_PUBLISH_DIR)}$", code, re.M)
-        and mounts(compose["services"]["awg"]).get(AWG_PUBLISH_DIR) == ("awgmetrics", False),
+        and mounts(compose["services"]["moav-awg"]).get(AWG_PUBLISH_DIR) == ("awgmetrics", False),
         f"awg: the entrypoint must publish to the awgmetrics volume at {AWG_PUBLISH_DIR}",
     )
     shown = re.findall(r"\bawg (show\w*)([^|\n]*)", code)
@@ -514,12 +705,13 @@ def check_targets(targets, compose, manifest):
     check(
         {(e.get("labels", {}).get("job"), tuple(e.get("targets", []))) for e in targets}
         == {
-            ("singbox-users", (f"singbox.{short}.dappnode:9102",)),
-            ("xray-users", (f"exporters.{short}.dappnode:9103",)),
-            ("amneziawg", (f"exporters.{short}.dappnode:9587",)),
+            ("singbox-users", (f"moav-singbox.{short}.dappnode:9102",)),
+            ("xray-users", (f"moav-exporters.{short}.dappnode:9103",)),
+            ("amneziawg", (f"moav-exporters.{short}.dappnode:9587",)),
+            ("telemt-api", (f"moav-telemt.{short}.dappnode:9104",)),
         },
-        "the Prometheus targets must be the sing-box exporter in singbox (:9102), and the Xray (:9103) and AmneziaWG "
-        "(:9587) exporters in exporters",
+        "the Prometheus targets must be the sing-box exporter in moav-singbox (:9102), the Xray (:9103) and AmneziaWG "
+        "(:9587) exporters in moav-exporters, and the telemt exporter in moav-telemt (:9104)",
     )
     for entry in targets:
         check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
@@ -575,7 +767,7 @@ def check_docs(files):
 
     control_plane = PKG / "CONTROL_PLANE.md"
     check(control_plane.is_file(), "CONTROL_PLANE.md is missing")
-    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
+    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s.removeprefix("moav-") / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
         text = path.read_text()
         check("STUB(control-plane)" in text and "TODO(control-plane)" in text, f"{path.relative_to(PKG)}: the control-plane stub must stay marked")
 

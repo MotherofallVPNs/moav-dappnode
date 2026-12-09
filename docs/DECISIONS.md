@@ -69,8 +69,8 @@ From the research:
 
 **WireGuard is dropped entirely from the DappNode package.** The only UDP tunnel protocol is AmneziaWG (`amneziawg-go`).
 
-- Remove the `wg` service. Keep `awg` with `NET_ADMIN` and `/dev/net/tun`.
-- `wstunnel` forwards to `awg` instead of `wg`.
+- Remove the `wg` service. Keep `moav-awg` with `NET_ADMIN` and `/dev/net/tun`.
+- `wstunnel` forwards to `moav-awg` instead of `wg`.
 - No WireGuard exporter, dashboard, wizard toggle or client bundle.
 
 Why:
@@ -84,7 +84,7 @@ Unchanged: DappNode's WireGuard package is never used for end users. The owner s
 
 Consequences to carry into the build:
 
-- `sysctls` is rejected by DappNode for every package type. `ip_forward` is inherited from the host; the `awg` entrypoint checks it and warns. Plan for IPv4 only inside the tunnel until tested.
+- `sysctls` is rejected by DappNode for every package type. `ip_forward` is inherited from the host; the `moav-awg` entrypoint checks it and warns. Plan for IPv4 only inside the tunnel until tested.
 - wstunnel client bundles become AmneziaWG-over-wstunnel configs. That generation happens package-side.
 
 ## 9. Registry
@@ -92,7 +92,7 @@ Consequences to carry into the build:
 **Recommendation: `public.dappnode.eth`.** Proposed to DappNode, to be confirmed by them.
 
 - Names: `moav.public.dappnode.eth`, `moav-snowflake.public.dappnode.eth`, later `moav-conduit.public.dappnode.eth`.
-- Aliases follow: `http://moav.public.dappnode`, `awg.moav.public.dappnode`, and so on.
+- Aliases follow: `http://moav.public.dappnode`, `moav-awg.moav.public.dappnode`, and so on.
 - We ask for our signing key to be added to the trusted list for `.public.dappnode.eth`.
 - If DappNode prefers `dnp.dappnode.eth`, we accept.
 
@@ -105,7 +105,8 @@ Reasoning in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md), Q1.
 
 ## 11. Packaging
 
-- Core `moav` is a **single multi-service package** with seven services: `admin`, `singbox`, `xray`, `awg`, `wstunnel`, `telemt`, `exporters`.
+- Core `moav` is a **single multi-service package** with seven services: `moav-admin`, `moav-singbox`, `moav-xray`, `moav-awg`, `moav-wstunnel`, `moav-telemt`, `moav-exporters`.
+- Every service key starts with `moav-`. On DappNode a compose service also gets a bare DNS name on the shared network, so a generic key (`admin`, `xray`, `exporters`) can collide with another package's. Decided before the first release. The build directories keep their short names (`moav/singbox/`).
 - `moav-snowflake` and `moav-conduit` are **separate standalone packages**.
 
 Reasons for the split: the 10 KB compose cap, the standalone relay use case, and replacing DappNode's own Snowflake package.
@@ -119,6 +120,13 @@ Not choices so much as constraints DappNode imposes. Details and sources in [RES
 - **No network isolation is available.** Control APIs bind to localhost; services share data through named volumes.
 - **Never list a port range in compose.** One entry per port.
 - **Resource limits go in `deploy.resources.limits`.** `sysctls`, `read_only`, `tmpfs`, `mem_limit`, `cpus` and `init` are not allowed.
+
+## 13. Reality's port (was Q7)
+
+**Decided by Shayan: Reality listens on 4443/tcp by default.**
+
+- 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds 443, and a package that asks for 443 next to it fails to install.
+- The port is pinned in the sing-box entrypoint, so a rendered config cannot disagree with the published port. It can change in a later release, once the control plane can carry the port into the client configs.
 
 ## Consequences for the plan
 
@@ -138,4 +146,3 @@ With Shayan, from the brief (G.3). None of them block Phase 1.
 
 - Q2: target operator (diaspora home users or the wider DappNode community), which sets default user counts.
 - Q4: client bundles carry the node's dyndns hostname, the raw IP, or both.
-- Q7: Reality default port on DappNode (443 with a fallback, or a non-443 default).

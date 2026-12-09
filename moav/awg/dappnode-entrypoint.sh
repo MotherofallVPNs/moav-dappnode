@@ -26,7 +26,7 @@ INTERFACE=awg0
 # The port in docker-compose.yml. A package cannot learn a remapped host port,
 # and the client configs carry this one.
 LISTEN_PORT=51821
-# The `awgmetrics` volume. The exporter, in the `exporters` container, reads it.
+# The `awgmetrics` volume. The exporter, in the `moav-exporters` container, reads it.
 PUBLISH_DIR=/var/lib/moav-awg
 STATE_FILE="$PUBLISH_DIR/awg-show.txt"
 NAMES_FILE="$PUBLISH_DIR/awg0.conf"
