@@ -9,7 +9,7 @@ The phased plan from [brief.md](brief.md) section G.2, adjusted for [DECISIONS.m
 | 0 | Egress isolation in MoaV | Done, in MoaV core (`scripts/lib/egress-isolation.sh`) |
 | 1 | `moav-snowflake` | Done: built, installed on a test node, relaying, in DMS |
 | 2 | `moav` domainless MVP | Services done and verified (Reality, Shadowsocks-2022, Snell, XHTTP). **Control plane not built**: configs are placed by hand ([../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md)) |
-| 3 | AmneziaWG, `moav-conduit`, wstunnel, Telegram MTProxy, notifications | AmneziaWG done (in `moav`), `moav-conduit` done. **Not started**: wstunnel, Telegram MTProxy (`telemt`), AmneziaWG-over-wstunnel bundles, `notifications.yaml` |
+| 3 | AmneziaWG, `moav-conduit`, wstunnel, Telegram MTProxy, notifications | AmneziaWG, Telegram MTProxy (`moav-telemt`) and the wstunnel server for AmneziaWG (`moav-wstunnel`) done (in `moav`), `moav-conduit` done. **Not started**: AmneziaWG-over-wstunnel client bundles (package-side), `notifications.yaml` |
 | 4 | Publish | **Not started**: registry, signing key, store listing, moav.sh docs page. Needs DappNode's answers below |
 
 The detail of each phase follows as it was planned.

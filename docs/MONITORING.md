@@ -18,6 +18,7 @@ Each exporter sits where it can read its data without a control API crossing the
 | `moav-singbox` (Reality, Shadowsocks-2022, Snell) | sing-box's Clash API on `127.0.0.1:9090`, polled every 15 seconds; user names from the scrubbed log | `moav-singbox`, beside sing-box | `moav-singbox.moav.public.dappnode:9102` | `singbox-users` |
 | `moav-xray` (XHTTP) | Xray's stats API, read inside `moav-xray` every 15 seconds and written as snapshot files to the `metrics` volume; the access log on the same volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9103` | `xray-users` |
 | `moav-awg` (AmneziaWG) | `awg show`, read inside `moav-awg` every 5 seconds and written, filtered, to the `awgmetrics` volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9587` | `amneziawg` |
+| `moav-wstunnel` (AmneziaWG over wstunnel) | **None, on purpose.** The tunnel carries AmneziaWG, so a user's traffic and last handshake show in the `moav-awg` series above, whichever way they connect. wstunnel's server has no metrics endpoint, and logs warnings only | | | |
 | `moav-telemt` (Telegram MTProxy) | telemt's API on `127.0.0.1:9091` (read-only), polled every 15 seconds | `moav-telemt`, beside telemt | `moav-telemt.moav.public.dappnode:9104` | `telemt-api` |
 
 The targets are in [moav/prometheus-targets.json](../moav/prometheus-targets.json). Every series also carries `package="moav.public.dappnode.eth"`. DMS scrapes every 10 seconds.
@@ -106,7 +107,7 @@ DMS keeps one record per package, with the version it last imported. It reads `p
 - So whenever a target or a dashboard changes, raise the version: `dappnode_package.json` and the image tags in `docker-compose.yml`.
 - A real release always has a new version. This matters in the development loop.
 
-Seen on the test node: the sing-box target moved from `moav-exporters` to `moav-singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up, as it did for the telemt target and dashboard at 0.1.8.
+Seen on the test node: the sing-box target moved from `moav-exporters` to `moav-singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up, as it did for the telemt target and dashboard at 0.1.8. At 0.2.0 the service keys changed (`moav-` prefix) and DMS picked up the new target names and dashboards.
 
 ## Looking at Prometheus on the node
 
