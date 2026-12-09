@@ -9,6 +9,7 @@ What the `moav` package writes down about the people who use it, as built. MoaV'
 | AmneziaWG state, on the `awgmetrics` volume | Per peer: public key, name, allowed addresses, last handshake, byte counters. No client address, no private key, no obfuscation parameter | No. The state holds no destination |
 | **Xray access log, on the `metrics` volume** | **User, client address and destination for every XHTTP connection** | **Yes** |
 | telemt, in the container's log and memory | **No client address, no per-connection line, no `tg://proxy` link** at the pinned settings. Telemt sees each client's address and which Telegram data centre it asks for, and cannot read what is sent: that is end-to-end encrypted between the Telegram app and Telegram | No |
+| wstunnel, in the container's log | **No client address, no per-tunnel line.** The log level is pinned to `warn`: at wstunnel's default level every accepted tunnel is logged with the client's address and port. wstunnel sees the client's address and the AmneziaWG packets it carries (already encrypted); the destination it may open is fixed. The path secret is on its command line, visible to processes in that container and to root on the host | No |
 | GeoIP database, on the `geoip` volume | DB-IP's free country database: addresses to countries, nothing about anyone | No. It holds no user data |
 | Metrics, in DMS | Counts, bytes and last-seen times per protocol and per user; the AmneziaWG peer's public key | No |
 

@@ -46,7 +46,7 @@ Nothing of MoaV is copied here. Each image fetches MoaV's own entrypoints and ex
 
 | Package | What it does | Your IP is the exit | Ports | State |
 |---|---|---|---|---|
-| [`moav`](moav/) | MoaV server: Reality, Shadowsocks-2022, Snell (sing-box), XHTTP (Xray), AmneziaWG | **Yes** | 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 51821/udp | Runs; setup is manual |
+| [`moav`](moav/) | MoaV server: Reality, Shadowsocks-2022, Snell (sing-box), XHTTP (Xray), Telegram MTProxy (telemt), AmneziaWG, AmneziaWG over wstunnel | **Yes** | 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp, 51821/udp | Runs; setup is manual |
 | [`moav-snowflake`](moav-snowflake/) | Tor Snowflake proxy, replaces DappNode's stock Snowflake package | No | 28000–28063/udp | Ready |
 | [`moav-conduit`](moav-conduit/) | Psiphon Conduit station | No | none (outbound only) | Ready |
 

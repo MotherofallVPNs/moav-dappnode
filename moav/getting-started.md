@@ -33,8 +33,8 @@ A name that resolves to one of these addresses is refused as well. Egress isolat
 
 This first release needs no domain name and no TLS certificate.
 
-- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), Telegram MTProxy, and AmneziaWG. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
-- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels. AmneziaWG over wstunnel comes in a later version.
+- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), Telegram MTProxy, AmneziaWG, and AmneziaWG over wstunnel for networks that block UDP. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
+- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels.
 - **Clients connect to your home address.** If your ISP changes your IP address, the configurations you handed out may stop working until they are issued again.
 - **There is no fallback.** If a censor blocks your home IP address, no CDN or second route stands in front of it.
 - **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. Snowflake still can.
@@ -46,6 +46,7 @@ This first release needs no domain name and no TLS certificate.
 - **8389/tcp**: Snell, on `moav-singbox`
 - **2096/tcp**: XHTTP, on the `moav-xray` service
 - **993/tcp**: Telegram MTProxy, on the `moav-telemt` service. Each user gets a `tg://proxy` link; it carries Telegram traffic only
+- **8080/tcp**: AmneziaWG over wstunnel, on the `moav-wstunnel` service. It forwards to the AmneziaWG service and nowhere else; a user needs a small client program next to their AmneziaWG app
 - **51821/udp**: AmneziaWG, on the `moav-awg` service
 
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
@@ -65,6 +66,7 @@ Under the package's **Config** tab. In this release they are stored for the buil
 
 - **Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG** (default on): which protocols to offer.
 - **Telegram MTProxy** (default on): the Telegram proxy on 993/tcp.
+- **AmneziaWG over wstunnel** (default on): AmneziaWG carried in a WebSocket on 8080/tcp.
 - **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites.
 - **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates.
 - **Users to create** (default 1): users created at first start.
