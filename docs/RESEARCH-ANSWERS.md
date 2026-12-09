@@ -2,7 +2,7 @@
 
 Answers to the DappNode questions from [brief.md](brief.md) section G.4 that could be settled by reading their code. Recorded **2026-11-19**.
 
-These were questions 1, 3, 4, 5, 7, 8 and 10. They are no longer asked in [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md); the answers are folded into the plan and listed there as assumptions for DappNode to correct. Questions 2 and 9 (store policy, Snowflake replacement) and the trusted-key half of question 1 still need DappNode's decision.
+These were questions 1, 3, 4, 5, 7, 8 and 10. They are no longer open questions; the answers are folded into the plan as assumptions for DappNode to correct. Questions 2 and 9 (store policy, Snowflake replacement) and the trusted-key half of question 1 still need DappNode's decision ([ROADMAP.md](ROADMAP.md), phase 4).
 
 ## How to read this
 
