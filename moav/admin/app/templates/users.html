@@ -1,21 +1,41 @@
 {% extends "base.html" %}
 {% block title %} · Users{% endblock %}
 {% block body %}
+{% if error %}<div class="banner banner-error"><span>{{ error }}</span></div>{% endif %}
+<div class="section">
+    <div class="section-head"><h2>Add users</h2></div>
+    <div class="section-body">
+        <form class="add-form" data-create>
+            <label>Name <input name="name" required maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" autocomplete="off" spellcheck="false" placeholder="alice"></label>
+            <label>How many <input name="count" type="number" min="1" max="{{ max_batch }}" value="1"></label>
+            <button class="btn btn-green" type="submit">Create</button>
+        </form>
+        <p class="hint">Letters, digits, <code>-</code> and <code>_</code>, up to 32. One user is created with exactly that name, and its bundle opens. With more than one, the name is a prefix and the users are <code>name-1</code>, <code>name-2</code> and so on, up to {{ max_batch }} at a time, in one change to the server. The protocol services restart for a few seconds when a change is made.</p>
+        <p class="hint" id="form-msg" role="status"></p>
+    </div>
+</div>
+
 <div class="section">
     <div class="section-head"><h2>Users</h2><span class="user-date">{{ users|length }}</span></div>
     {% if users %}
     <table>
-        <thead><tr><th>User</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>User</th><th>Created</th><th>Last seen</th><th>Protocols</th><th></th></tr></thead>
         <tbody>
         {% for u in users %}
             <tr>
                 <td class="user-name">{{ u.id }}</td>
                 <td class="user-date">{{ u.created_at or "-" }}</td>
-                <td style="text-align:right"><a class="dl-link" href="/users/{{ u.id }}">Open bundle</a></td>
+                <td class="user-date">{% if u.active %}<span class="dot running"></span> {% endif %}{{ u.last_seen }}</td>
+                <td class="user-date">{% for p in u.protocols %}<span class="tag">{{ p.name }}</span>{% endfor %}</td>
+                <td style="text-align:right; white-space:nowrap">
+                    <a class="dl-link" href="/users/{{ u.id }}">Open bundle</a>
+                    <a class="dl-link danger" href="/users/{{ u.id }}/revoke">Revoke</a>
+                </td>
             </tr>
         {% endfor %}
         </tbody>
     </table>
+    <div class="section-body"><p class="hint">Last seen comes from the metrics of each protocol. AmneziaWG gives an exact time (the latest handshake). sing-box and Xray give a count of connections and whether a user was active in the last five minutes; this page looks at both every half minute and notes when a count goes up. After the package restarts it shows <em>earlier</em> for a user who has connected before and not yet since. The Telegram proxy reports nothing per user. The dot means active in the last five minutes.</p></div>
     {% else %}
     <div class="empty-msg">No users.</div>
     {% endif %}

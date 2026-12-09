@@ -8,6 +8,16 @@ Nothing has to be set up by hand. At first start the package made its own keys a
 2. **Open the admin page** at `http://moav.public.dappnode:8443` with that password (your browser asks for a user name too; type anything, for example `admin`). It works from your DappNode VPN, Wi-Fi or LAN, and nowhere else.
 3. **Hand out bundles.** Under **Users**, open a user to get their bundle: a `moav://` link and QR code for [moav-client](https://moav.sh/docs/client/), the link or file for each protocol, the Telegram proxy link, and a client guide. A bundle is a working credential. Send it the way you would send a password, and give each person their own.
 
+## Adding and removing people
+
+All of it is on the admin page, under **Users**. Every change makes the package update its server configs once; the protocol services restart for a few seconds when a change is made (sing-box, Xray and the Telegram proxy), while AmneziaWG takes the change without dropping anyone.
+
+- **Add a person.** Type a name (letters, digits, `-` and `_`, up to 32), leave **How many** at 1 and press **Create**. The page opens that person's bundle. Hand them the **`moav://` link** (or show them the QR code on your screen) to open in [moav-client](https://moav.sh/docs/client/), or send the files in **Download all**. For the Telegram proxy, they open the `tg://proxy` link in a phone that has Telegram. Send it the way you would send a password.
+- **Add several at once.** Put a prefix in **Name** and a number in **How many** (up to 20): `team` and 3 make `team-1`, `team-2` and `team-3`, in one change. Doing it again continues the numbering.
+- **Revoke a person.** Next to a user, press **Revoke** and confirm. They are removed from every protocol at once and their bundle stops working. Their credentials are not deleted: they move to `revoked/` in the package's `state` volume, for your records, and nothing uses them. A name can be used again later; it then makes a new user.
+- **Give someone new credentials.** Open the user's bundle and press **Regenerate credentials**. Every secret of that user changes (Reality and XHTTP ID, Shadowsocks key, AmneziaWG key pair, Telegram secret), and **the bundle you gave them before stops working**: hand them the new one. Use it when a bundle may have leaked, or to cut off one device without touching anyone else.
+- **Last seen** in the list is when a user was last connected. It is exact for AmneziaWG. For sing-box and Xray it is noted by the page itself every half minute, and it starts again when the package restarts (shown as "earlier" until the user connects again). The Telegram proxy gives no per-user figure. Nothing about it is stored.
+
 **If you lose the password:** open the package's **File Manager** tab, go to the `state` volume, and delete `admin/password.hash`. Then restart the package. It makes a new password and puts it on this page; until then the admin page refuses every request.
 
 MoaV turns your DappNode into a proxy server for people you choose. They connect to your node from a censored network and reach the open internet through it.
@@ -68,7 +78,7 @@ This package needs no domain name and no TLS certificate.
 
 The password is made inside the package and shown on this page through DappNode's own hand-off. It is not in the setup wizard, on purpose: every package on a DappNode can read another package's settings. It is stored as a hash, never logged, and a few wrong tries in a minute lock the address out for a minute.
 
-In this version the page shows which protocols are on and listening, the users, and each user's bundle. Creating and removing users from the page comes in a later version.
+The page shows which protocols are on and listening, the users with when they were last seen, and each user's bundle, and it creates, revokes and regenerates users. A change from a browser must come from the page itself: a request without the header `X-Moav-Admin: 1` is refused, so that another website cannot make your browser change users with the saved password.
 
 ## Settings
 
@@ -79,7 +89,7 @@ Under the package's **Config** tab. DappNode restarts `moav-admin` when you save
 - **AmneziaWG over wstunnel** (default on): AmneziaWG carried in a WebSocket on 8080/tcp. It needs AmneziaWG on as well.
 - **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites. Changing it changes the bundles: hand out new ones.
 - **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates. Changing it changes the Telegram links.
-- **Users to create** (default 1): used once, at first start, and only when there are no users yet.
+- **Users to create** (default 1): a first-start value that can be raised later. After you raise it and the package restarts, the missing `user01`, `user02` and so on up to the new number are created. Lowering it removes nobody, and a user you revoked is not made again. Add or remove people one at a time on the admin page.
 
 ## Dashboards
 

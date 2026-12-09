@@ -15,10 +15,15 @@ from dappnode import ADMIN_URL, data_send, data_send_retry
 log = logging.getLogger("moav.boot")
 
 
-def run_reconcile() -> str | None:
-    """Run the reconcile. Returns None on success, else a short reason for the UI."""
+def run_reconcile(*action: str) -> str | None:
+    """Run the reconcile, with an action (create, revoke, regenerate) or without.
+
+    Returns None on success, else a short reason for the UI. The action's
+    arguments are user names that the caller has checked; they are passed as
+    arguments and not through a shell.
+    """
     try:
-        run = subprocess.run(["moav-reconcile"], env=os.environ.copy(), capture_output=True,
+        run = subprocess.run(["moav-reconcile", *action], env=os.environ.copy(), capture_output=True,
                              text=True, timeout=300, check=False)
     except subprocess.TimeoutExpired:
         log.error("the reconcile took more than five minutes")

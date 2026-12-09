@@ -16,3 +16,12 @@ pre.secret {
 details { border-bottom: 1px solid var(--border); padding: 0.5rem 0; }
 details:last-child { border-bottom: none; }
 summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+.add-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+.add-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.72rem; color: var(--text-dim); }
+.add-form input { font-family: var(--mono); font-size: 0.85rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem 0.55rem; }
+.add-form input[type=number] { width: 5rem; }
+.tag { display: inline-block; font-size: 0.68rem; background: var(--surface2); border-radius: 3px; padding: 0.05rem 0.35rem; margin: 0 0.25rem 0.2rem 0; }
+.dl-link.danger { margin-left: 0.75rem; color: #e5534b; }
+#form-msg:empty { display: none; }
+#form-msg.error { color: #e5534b; }
+.btn-red { background: #e5534b; border-color: #e5534b; color: #fff; }

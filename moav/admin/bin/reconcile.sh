@@ -4,7 +4,8 @@
 # out, and the same result however often it runs.
 #
 #   1. the server's identity, made once and kept in state/server/
-#   2. the users: INITIAL_USERS of them when there are none
+#   2. the users: a requested change to them (create, revoke, regenerate), then
+#      the first INITIAL_USERS of them
 #   3. every enabled protocol's server config, rendered into configs/ through a
 #      temporary name and a rename; a disabled protocol's config is removed
 #   4. configs/.generation, last, so that the protocol containers see a whole set
@@ -13,6 +14,13 @@
 # pinned release (../Dockerfile). Nothing here prints a key, a password or a
 # secret; the lines that start with "[moav-admin]" are the only ones the caller
 # passes on.
+#
+#   moav-reconcile                          render what state says
+#   moav-reconcile create <name>...         add users, then render once
+#   moav-reconcile revoke <name>            move a user to state/revoked/, then render
+#   moav-reconcile regenerate <name>        give a user new secrets, then render
+#
+# The names are checked by the caller (app/users.py) and again here.
 set -euo pipefail
 umask 077
 
@@ -118,24 +126,101 @@ SNELL_SERVER_PSK="$(cat "$SERVER_DIR/snell-server.psk")"
 
 # ----------------------------------------------------------------------------
 # 2. Users. The credentials are MoaV's format (bootstrap.sh), so that its
-#    generate-user.sh reads them as they are.
+#    generate-user.sh reads them as they are. A request to change them is made
+#    here, in the same run that renders the result: one code path.
 # ----------------------------------------------------------------------------
 shopt -s nullglob
-creds=("$STATE_DIR"/users/*/credentials.env)
-if (( ${#creds[@]} == 0 )); then
-    for ((i = 1; i <= INITIAL_USERS; i++)); do
-        id="$(printf 'user%02d' "$i")"
-        mkdir -p "$STATE_DIR/users/$id"
-        put "$STATE_DIR/users/$id/credentials.env" <<CREDS
+NAME_RE='^[A-Za-z0-9_-]{1,32}$'
+mkdir -p "$STATE_DIR/revoked"; chmod 700 "$STATE_DIR/revoked" 2>/dev/null || true
+
+# user_new <id>: a new user's universal credentials. It fails if the user is there.
+user_new() {
+    local id="$1"
+    [[ "$id" =~ $NAME_RE ]] || die "not a user name: $id"
+    mkdir "$STATE_DIR/users/$id" 2>/dev/null || die "user $id exists"
+    put "$STATE_DIR/users/$id/credentials.env" <<CREDS
 USER_ID=$id
 USER_UUID=$(cat /proc/sys/kernel/random/uuid)
 USER_PASSWORD=$(openssl rand -base64 48 | tr -d '/+=\n' | cut -c1-24)
 CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 CREDS
+}
+
+ACTION="${1:-}"
+[[ $# -gt 0 ]] && shift
+case "$ACTION" in
+    "") ;;
+    create)
+        (( $# > 0 )) || die "create needs a name"
+        for id in "$@"; do user_new "$id"; done
+        say "created $# user(s)"
+        ;;
+    revoke)
+        id="${1:-}"
+        [[ "$id" =~ $NAME_RE && -s "$STATE_DIR/users/$id/credentials.env" ]] || die "no such user"
+        # Kept for audit, and out of every render: the render reads state/users/ only.
+        dest="$STATE_DIR/revoked/$id-$(date -u +%Y%m%dT%H%M%SZ)"
+        mv "$STATE_DIR/users/$id" "$dest"
+        say "revoked a user"
+        ;;
+    regenerate)
+        id="${1:-}"
+        [[ "$id" =~ $NAME_RE && -s "$STATE_DIR/users/$id/credentials.env" ]] || die "no such user"
+        d="$STATE_DIR/users/$id"
+        created="$(sed -n 's/^CREATED_AT=//p' "$d/credentials.env")"
+        put "$d/credentials.env" <<CREDS
+USER_ID=$id
+USER_UUID=$(cat /proc/sys/kernel/random/uuid)
+USER_PASSWORD=$(openssl rand -base64 48 | tr -d '/+=\n' | cut -c1-24)
+CREATED_AT=$created
+REGENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+CREDS
+        printf 'SS_USER_PSK=%s\n' "$(openssl rand -base64 16)" | put "$d/shadowsocks.env"
+        printf 'TELEMT_SECRET=%s\n' "$(openssl rand -hex 16)" | put "$d/telemt.env"
+        # A new AmneziaWG key pair, on the address the user already has.
+        if [[ -s "$d/amneziawg.env" ]]; then
+            unset AWG_PRIVATE_KEY AWG_PUBLIC_KEY AWG_CLIENT_IP AWG_CLIENT_IP_V6
+            source "$d/amneziawg.env"
+            { read -r new_priv && read -r new_pub; } < <(wg_keypair) || die "no key from openssl"
+            put "$d/amneziawg.env" <<AWGENV
+AWG_PRIVATE_KEY=$new_priv
+AWG_PUBLIC_KEY=$new_pub
+AWG_CLIENT_IP=${AWG_CLIENT_IP:-}
+AWG_CLIENT_IP_V6=${AWG_CLIENT_IP_V6:-}
+AWGENV
+            unset new_priv new_pub AWG_PRIVATE_KEY AWG_PUBLIC_KEY
+        fi
+        say "regenerated a user's credentials"
+        ;;
+    *) die "unknown action" ;;
+esac
+
+# INITIAL_USERS is a first-start value that can be raised later. state/admin/
+# initial-users holds the highest value applied, so that a user the owner has
+# revoked is not made again by a restart, and a lower value deletes nobody. A
+# state from before this file existed counts as having applied the highest
+# userNN it holds.
+applied=0
+if [[ -s "$STATE_DIR/admin/initial-users" ]]; then
+    applied="$(cat "$STATE_DIR/admin/initial-users")"
+    [[ "$applied" =~ ^[0-9]+$ ]] || applied=0
+else
+    for f in "$STATE_DIR"/users/user[0-9][0-9] "$STATE_DIR"/revoked/user[0-9][0-9]-*; do
+        n="$(basename "$f")"; n="${n:4:2}"; n=$((10#$n))
+        (( n > applied )) && applied=$n
     done
-    say "created $INITIAL_USERS user(s)"
-    creds=("$STATE_DIR"/users/*/credentials.env)
 fi
+made=0
+for ((i = applied + 1; i <= INITIAL_USERS; i++)); do
+    id="$(printf 'user%02d' "$i")"
+    [[ -d "$STATE_DIR/users/$id" ]] && continue
+    user_new "$id"; made=$((made + 1))
+done
+(( made > 0 )) && say "created $made user(s) up to INITIAL_USERS=$INITIAL_USERS"
+(( INITIAL_USERS > applied )) && applied=$INITIAL_USERS
+echo "$applied" | put "$STATE_DIR/admin/initial-users"
+
+creds=("$STATE_DIR"/users/*/credentials.env)
 
 # Per-user secrets that are not in credentials.env, made when absent.
 USER_IDS=()
@@ -224,7 +309,18 @@ fi
 AWG_CONFIG_DIR="$WORK/amneziawg"
 ensure_dir "$AWG_CONFIG_DIR"
 generate_amneziawg_config > /dev/null
+# A new user's address is the next one after those already in the config being
+# built, so every user that has an address of their own goes in first: otherwise a
+# new user could be handed an address that is still to be added for someone else.
+NEW_PEERS=()
 for id in "${USER_IDS[@]}"; do
+    if [[ -s "$STATE_DIR/users/$id/amneziawg.env" ]]; then
+        amneziawg_add_peer "$id" > /dev/null || die "AmneziaWG peer for $id"
+    else
+        NEW_PEERS+=("$id")
+    fi
+done
+for id in "${NEW_PEERS[@]}"; do
     amneziawg_add_peer "$id" > /dev/null || die "AmneziaWG peer for $id"
 done
 

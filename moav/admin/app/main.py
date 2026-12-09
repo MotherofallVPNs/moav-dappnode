@@ -1,10 +1,15 @@
 """The moav control plane's web UI and API (docs/DESIGN-control-plane.md).
 
-Phase 1: login, the overview, the users, and each user's bundle. Creating and
-revoking users is phase 2 and is not here.
+Login, the overview, the users and each user's bundle (phase 1), and creating,
+revoking and regenerating users (phase 2).
 
 Every route needs the admin password (HTTP Basic). Other packages on the
-DappNode network can reach this port, so there is no route without it.
+DappNode network can reach this port, so there is no route without it. A browser
+that has the password sends it on every request to this address, including a
+request a page on another site makes; so a change (anything but GET) must carry
+the header `X-Moav-Admin: 1`, which another site cannot add without a CORS
+preflight this service never answers, and is refused if the browser says it came
+from another site.
 """
 
 import base64
@@ -18,11 +23,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 import auth
 import boot
 import bundles
+import lastseen
 import status
+import users
 from settings import public_host
 from users import get_user, list_users
 
@@ -37,6 +45,7 @@ state = {"reconcile_error": None}
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state["reconcile_error"] = boot.boot()
+    lastseen.start()
     yield
 
 
@@ -79,6 +88,9 @@ async def require_password(request: Request, call_next):
             password = None
     if password is None or not checker.check(client, password):
         return _challenge()
+    if request.method not in ("GET", "HEAD"):
+        if request.headers.get("x-moav-admin") != "1" or request.headers.get("sec-fetch-site", "same-origin") == "cross-site":
+            return _challenge(403, "A change needs the header X-Moav-Admin: 1 and must come from this page.")
     response = await call_next(request)
     for name, value in _HEADERS.items():
         response.headers.setdefault(name, value)
@@ -94,15 +106,38 @@ def _page(request: Request, name: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(request, name, {"host": public_host(), **context})
 
 
+def _rows() -> list[dict]:
+    """The users list: name, created, last seen, protocols. Never a credential."""
+    lastseen.tracker.refresh()
+    protocols = users.protocols_for_users()
+    rows = []
+    for u in list_users():
+        view = lastseen.tracker.view(u.id)
+        rows.append({"id": u.id, "created_at": u.created_at, "protocols": protocols,
+                     "last_seen": lastseen.ago(view["at"], view["earlier"], view["vague"]),
+                     "last_seen_at": view["at"], "active": view["active"]})
+    return rows
+
+
 @app.get("/", response_class=HTMLResponse)
 def overview(request: Request):
-    return _page(request, "overview.html", snap=status.snapshot(), users=list_users(),
+    rows = _rows()
+    return _page(request, "overview.html", snap=status.snapshot(), users=rows,
+                 active_users=sum(1 for r in rows if r["active"]),
                  error=state["reconcile_error"], active="overview")
 
 
 @app.get("/users", response_class=HTMLResponse)
 def users_page(request: Request):
-    return _page(request, "users.html", users=list_users(), active="users")
+    return _page(request, "users.html", users=_rows(), max_batch=users.MAX_BATCH,
+                 error=state["reconcile_error"], active="users")
+
+
+@app.get("/users/{user_id}/revoke", response_class=HTMLResponse)
+def revoke_page(request: Request, user_id: str):
+    if get_user(user_id) is None:
+        raise HTTPException(404, "No such user")
+    return _page(request, "revoke.html", user=get_user(user_id), active="users")
 
 
 def _bundle_or_404(user_id: str) -> dict[str, bytes]:
@@ -124,7 +159,7 @@ def user_page(request: Request, user_id: str):
                  moav_link=link, moav_qr=_qr(link) if link else "",
                  tg_link=tg, tg_qr=_qr(tg) if tg else "",
                  files=[{"name": n, "text": files[n].decode(errors="replace")} for n in shown],
-                 has_readme="README.html" in files,
+                 has_readme="README.html" in files, protocols=users.protocols_for_users(),
                  wstunnel=any(n.endswith("-command.txt") for n in files))
 
 
@@ -159,4 +194,57 @@ def api_status():
 
 @app.get("/api/users")
 def api_users():
-    return JSONResponse([{"id": u.id, "created_at": u.created_at} for u in list_users()])
+    return JSONResponse([{"id": r["id"], "created_at": r["created_at"], "last_seen": r["last_seen"],
+                          "last_seen_at": r["last_seen_at"], "active": r["active"],
+                          "protocols": [p["key"] for p in r["protocols"]]} for r in _rows()])
+
+
+def _changed() -> None:
+    state["reconcile_error"] = None
+
+
+def _user_error(error: users.UserError) -> JSONResponse:
+    if error.status == 500:
+        state["reconcile_error"] = error.message
+    return JSONResponse({"error": error.message}, status_code=error.status)
+
+
+@app.post("/api/users")
+async def api_create(request: Request):
+    """{"name": "alice"}, or {"name": "team", "count": 5} for team-1 to team-5."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "the body is a JSON object"}, status_code=400)
+    try:
+        names = await run_in_threadpool(users.create, body.get("name"), body.get("count", 1))
+    except users.UserError as error:
+        return _user_error(error)
+    _changed()
+    for name in names:
+        lastseen.tracker.forget(name)
+    return JSONResponse({"created": names}, status_code=201)
+
+
+@app.delete("/api/users/{user_id}")
+async def api_revoke(user_id: str):
+    try:
+        await run_in_threadpool(users.revoke, user_id)
+    except users.UserError as error:
+        return _user_error(error)
+    _changed()
+    lastseen.tracker.forget(user_id)
+    return JSONResponse({"revoked": user_id})
+
+
+@app.post("/api/users/{user_id}/regenerate")
+async def api_regenerate(user_id: str):
+    try:
+        await run_in_threadpool(users.regenerate, user_id)
+    except users.UserError as error:
+        return _user_error(error)
+    _changed()
+    lastseen.tracker.forget(user_id)
+    return JSONResponse({"regenerated": user_id})
