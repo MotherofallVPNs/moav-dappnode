@@ -14,10 +14,8 @@ None. Conduit connects outwards to Psiphon, so you do not need to forward anythi
 
 Both are under the package's **Config** tab.
 
-| Setting | Default | What it does |
-|---|---|---|
-| Maximum clients | 50 | People served at the same time. The highest value is 1000. |
-| Bandwidth limit (Mbit/s) | 40 | The most bandwidth the station uses, shared by everyone connected. |
+- **Maximum clients** (default 50): people served at the same time. The highest value is 1000.
+- **Bandwidth limit, in Mbit/s** (default 40): the most bandwidth the station uses, shared by everyone connected.
 
 The limit applies to this package only. Your validators, nodes and other packages keep their full speed.
 
