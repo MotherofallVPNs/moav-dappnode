@@ -1,0 +1,131 @@
+version: "3.5"
+# One entry per port, host port == container port: a package cannot learn a
+# remapped host port. The admin UI is never published, because every published
+# port is forwarded by UPnP.
+services:
+  admin:
+    build:
+      context: admin
+    image: admin.moav.public.dappnode.eth:0.1.3
+    restart: unless-stopped
+    environment:
+      ENABLE_REALITY: "true"
+      ENABLE_XHTTP: "true"
+      ENABLE_SS: "true"
+      ENABLE_SNELL: "true"
+      ENABLE_AMNEZIAWG: "true"
+      REALITY_TARGET: "dl.google.com:443"
+      INITIAL_USERS: "1"
+    volumes:
+      - state:/state
+      - configs:/configs
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+  singbox:
+    build:
+      context: singbox
+      args:
+        SINGBOX_VERSION: v1.14.6
+        MOAV_VERSION: v2.5.2
+    image: singbox.moav.public.dappnode.eth:0.1.3
+    restart: unless-stopped
+    volumes:
+      - configs:/configs:ro
+      - logs:/var/log/sing-box
+    ports:
+      - "443:443/tcp"
+      - "8388:8388/tcp"
+      - "8388:8388/udp"
+      - "8389:8389/tcp"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+  xray:
+    build:
+      context: xray
+      args:
+        XRAY_VERSION: v26.11.9
+        MOAV_VERSION: v2.5.2
+    image: xray.moav.public.dappnode.eth:0.1.3
+    restart: unless-stopped
+    volumes:
+      - configs:/configs:ro
+      - metrics:/var/lib/moav-metrics
+    ports:
+      - "2096:2096/tcp"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+  # The one service with a capability: a tun device and the forwarding rules
+  # need NET_ADMIN, and Docker gives an added capability to root only.
+  awg:
+    build:
+      context: awg
+      args:
+        AMNEZIAWG_GO_VERSION: v3.1.20261116
+        AWGTOOLS_VERSION: v3.1.20260812
+        MOAV_VERSION: v2.5.2
+    image: awg.moav.public.dappnode.eth:0.1.3
+    restart: unless-stopped
+    volumes:
+      - configs:/configs:ro
+      - awgmetrics:/var/lib/moav-awg
+    ports:
+      - "51821:51821/udp"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+  exporters:
+    build:
+      context: exporters
+      args:
+        MOAV_VERSION: v2.5.2
+    image: exporters.moav.public.dappnode.eth:0.1.3
+    restart: unless-stopped
+    volumes:
+      - metrics:/var/lib/moav-metrics:ro
+      - awgmetrics:/etc/amneziawg:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+volumes:
+  state: {}
+  configs: {}
+  logs: {}
+  metrics: {}
+  awgmetrics: {}

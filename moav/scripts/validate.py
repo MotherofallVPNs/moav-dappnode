@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""Offline checks for the moav package.
+
+Mirrors the DappNode rules this package depends on (docs/RESEARCH-ANSWERS.md)
+plus the decisions in docs/DECISIONS.md and the Phase 2 and Phase 3 rules in
+docs/ROADMAP.md, so a mistake is caught before a build. It does not replace
+DAPPMANAGER's own validation on a node.
+
+Needs PyYAML. Run from anywhere:  moav/scripts/validate.py
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+PKG = Path(__file__).resolve().parent.parent
+
+PACKAGE_NAME = "moav.public.dappnode.eth"
+MAIN_SERVICE = "admin"
+# docs/ROADMAP.md, Phase 2, and docs/brief.md, B.3. Host port == container port.
+PORTS = {
+    "admin": [],
+    "singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
+    "xray": ["2096:2096/tcp"],
+    "awg": ["51821:51821/udp"],
+    "exporters": [],
+}
+# docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE. Phase 3 adds
+# NET_ADMIN and the tun device, for AmneziaWG and for nothing else.
+CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
+CAP_ADD = {"awg": ["NET_ADMIN"]}
+DEVICES = {"awg": ["/dev/net/tun:/dev/net/tun"]}
+# Who each service runs as. The Xray and AmneziaWG exporters run as nobody; the
+# sing-box exporter runs inside `singbox`, as that container's user. `awg` is
+# root, because Docker gives an added capability to root only, with the gid
+# that reads the configs volume.
+RUN_AS = {
+    "admin": "2000:2000",
+    "singbox": "2000:2000",
+    "xray": "2000:2000",
+    "awg": "0:2000",
+    "exporters": "65534:65534",
+}
+# Ports an image exposes on DappNode's network without publishing them on the
+# host: the admin page and the three exporters.
+INTERNAL_PORTS = {
+    "admin": {("80", "tcp")},
+    "singbox": {("9102", "tcp")},
+    "xray": set(),
+    "awg": set(),
+    "exporters": {("9103", "tcp"), ("9587", "tcp")},
+}
+# The services that read a config from the configs volume.
+PROTOCOL_SERVICES = ("singbox", "xray", "awg")
+# The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
+# section 12). The exporter that polls it runs in the same container.
+CLASH_LISTEN = "127.0.0.1:9090"
+# Xray's stats API, the same rule. MoaV's Xray entrypoint queries this address
+# and publishes what it reads on the metrics volume.
+XRAY_API_LISTEN, XRAY_API_PORT = "127.0.0.1", "10085"
+# docs/DECISIONS.md, section 8: AmneziaWG on its own port. 51820 belongs to
+# DappNode's WireGuard package, and this package ships no WireGuard.
+AWG_PORT, WIREGUARD_PORT = "51821", "51820"
+# Where `awg` publishes the interface state and the peer names, and where the
+# exporters container mounts the same volume: the directory in which MoaV's
+# exporter looks for the names.
+AWG_PUBLISH_DIR, AWG_EXPORTER_DIR = "/var/lib/moav-awg", "/etc/amneziawg"
+# docs/DECISIONS.md, section 6.
+DMS_DATASOURCE_UID = "PBFA97CFB590B2093"
+# Secrets are generated in-container and never passed as environment:
+# /env/<dnpName> is readable by every package (docs/brief.md, B.4).
+SECRET_ENV = re.compile(r"PASSWORD|SECRET|TOKEN|PRIVATE|PSK|_KEY$", re.I)
+
+# DNP_DAPPMANAGER packages/types/src/compose.ts (dockerComposeSafeKeys).
+SAFE_SERVICE_KEYS = {
+    "cap_add", "cap_drop", "command", "depends_on", "devices", "entrypoint",
+    "environment", "expose", "extra_hosts", "healthcheck", "labels", "logging",
+    "network_mode", "networks", "ports", "privileged", "restart",
+    "stop_grace_period", "stop_signal", "user", "volumes", "working_dir",
+    "security_opt", "image", "build", "pid", "container_name", "dns", "ulimits",
+    "deploy", "shm_size",
+}
+# DNP_DAPPMANAGER packages/schemas/src/schemas/manifest.schema.json.
+MANIFEST_KEYS = {
+    "architectures", "author", "backup", "bugs", "categories", "chain",
+    "changelog", "contributors", "dependencies", "description", "disclaimer",
+    "dockerTimeout", "exposable", "globalEnvs", "keywords", "license", "links",
+    "mainService", "name", "optionalDependencies", "repository", "requirements",
+    "restartCommand", "restartLaunchCommand", "runOrder", "shortDescription",
+    "style", "type", "updateAlerts", "upnpDisable", "upstream", "version",
+    "warnings",
+}
+# DNP_DAPPMANAGER packages/types/src/releaseFiles.ts:
+# (regex, max bytes, required here, more than one allowed).
+# Only the package root is scanned, and a misnamed file is silently left out.
+RELEASE_FILES = {
+    "manifest": (r"dappnode_package.*\.(json|yaml|yml)$", 100e3, True, False),
+    "compose": (r"compose.*\.yml$", 10e3, True, False),
+    "avatar": (r"avatar.*\.png$", 100e3, True, False),
+    "setupWizard": (r"setup-wizard\..*(json|yaml|yml)$", 100e3, True, False),
+    "disclaimer": (r"(?i)disclaimer\.md$", 100e3, True, False),
+    "gettingStarted": (r"(?i)getting.*started\.md$", 100e3, True, False),
+    "prometheusTargets": (r".*prometheus-targets.(json|yaml|yml)$", 10e3, True, False),
+    "grafanaDashboards": (r".*grafana-dashboard.json$", 10e6, True, True),
+}
+
+errors = []
+
+
+def check(ok, message):
+    if not ok:
+        errors.append(message)
+
+
+def short_name(dnp_name):
+    for suffix in (".dnp.dappnode.eth", ".dappnode.eth", ".eth"):
+        if dnp_name.endswith(suffix):
+            return dnp_name[: -len(suffix)]
+    return dnp_name
+
+
+def release_files():
+    found = {}
+    names = sorted(p.name for p in PKG.iterdir() if p.is_file())
+    for file_id, (regex, max_size, required, multiple) in RELEASE_FILES.items():
+        matches = [n for n in names if re.search(regex, n)]
+        check(matches or not required, f"no {file_id} file in the package root")
+        check(multiple or len(matches) <= 1, f"more than one {file_id} file: {matches}")
+        for name in matches:
+            size = (PKG / name).stat().st_size
+            check(size <= max_size, f"{name} is {size} bytes, over the {int(max_size)} byte limit")
+        if matches:
+            found[file_id] = [PKG / n for n in matches] if multiple else PKG / matches[0]
+    return found
+
+
+def dockerfile(compose, service):
+    return (PKG / compose["services"][service]["build"]["context"] / "Dockerfile").read_text()
+
+
+def mounts(spec):
+    """{container path: (volume name, read-only)} for a service."""
+    result = {}
+    for volume in spec.get("volumes", []):
+        parts = str(volume).split(":")
+        if len(parts) >= 2:
+            result[parts[1]] = (parts[0], parts[2:] == ["ro"])
+    return result
+
+
+def check_manifest(manifest, compose):
+    unknown = set(manifest) - MANIFEST_KEYS
+    check(not unknown, f"manifest fields DAPPMANAGER does not know: {sorted(unknown)}")
+    for key in ("name", "version", "description", "type", "license"):
+        check(key in manifest, f"manifest is missing required field {key}")
+    check(manifest.get("name") == PACKAGE_NAME, "unexpected package name")
+    check(re.fullmatch(r"\d+\.\d+\.\d+", manifest.get("version", "")), "version must be x.y.z")
+    check(manifest.get("type") == "service", "type must be service")
+    check(manifest.get("mainService") == MAIN_SERVICE, f"mainService must be {MAIN_SERVICE}")
+    check("disclaimer" not in manifest, "the disclaimer lives in disclaimer.md, which DAPPMANAGER folds into the manifest")
+
+    backup = manifest.get("backup", [])
+    check({b.get("name") for b in backup} == {"state", "configs"}, "backup must cover state and configs")
+    for entry in backup:
+        spec = compose["services"].get(entry.get("service"), {})
+        check(spec, f"backup {entry.get('name')}: unknown service {entry.get('service')}")
+        mount = mounts(spec).get(entry.get("path"))
+        check(mount, f"backup {entry.get('name')}: {entry.get('path')} is not a volume mount of {entry.get('service')}")
+        check(not mount or not mount[1], f"backup {entry.get('name')}: a restore cannot write to a read-only mount")
+
+
+def check_compose(compose, manifest, raw):
+    name, version = manifest["name"], manifest["version"]
+    major, minor = (int(x) for x in str(compose.get("version", "0.0")).split(".")[:2])
+    check((major, minor) >= (3, 4), "compose version must be 3.4 or higher")
+    check("${" not in raw, "compose must not use ${VAR} interpolation")
+    check(set(compose["services"]) == set(PORTS), f"services must be exactly {sorted(PORTS)}")
+    check(manifest.get("mainService") in compose["services"], "mainService is not a compose service")
+    declared_volumes = set(compose.get("volumes") or {})
+    used_volumes = set()
+
+    for service, spec in compose["services"].items():
+        where = f"services.{service}"
+        unsafe = set(spec) - SAFE_SERVICE_KEYS
+        check(not unsafe, f"{where}: keys DappNode rejects: {sorted(unsafe)}")
+        check(spec.get("image") == f"{service}.{name}:{version}", f"{where}: image must be {service}.{name}:{version}")
+        check(spec.get("restart") == "unless-stopped", f"{where}: restart must be unless-stopped")
+        check("container_name" not in spec, f"{where}: container_name is replaced at install")
+        check(not spec.get("privileged"), f"{where}: privileged is not allowed")
+        check(spec.get("network_mode") != "host", f"{where}: host networking is not allowed")
+        check("pid" not in spec, f"{where}: pid is not allowed")
+        check("networks" not in spec, f"{where}: leave networks to DAPPMANAGER")
+        check(isinstance(spec.get("build", {}).get("args", {}), dict), f"{where}: build.args must be a mapping")
+
+        # Privilege rules: Phase 2 for every service, and Phase 3's NET_ADMIN
+        # and tun device for `awg` alone.
+        check(spec.get("cap_drop") == ["ALL"], f"{where}: cap_drop must be [ALL]")
+        if service in CAP_ADD:
+            check(spec.get("cap_add") == CAP_ADD[service], f"{where}: cap_add must be exactly {CAP_ADD[service]}")
+        else:
+            extra = set(spec.get("cap_add", [])) - CAPABILITY_CEILING
+            check(not extra, f"{where}: capabilities beyond the Phase 2 ceiling: {sorted(extra)}")
+        check("no-new-privileges:true" in spec.get("security_opt", []), f"{where}: no-new-privileges must be set")
+        check(spec.get("devices", []) == DEVICES.get(service, []), f"{where}: devices must be exactly {DEVICES.get(service, [])}")
+        check("user" not in spec, f"{where}: the user is fixed in the image, not in the compose")
+        limits = spec.get("deploy", {}).get("resources", {}).get("limits", {})
+        check("memory" in limits and "cpus" in limits, f"{where}: deploy.resources.limits needs memory and cpus")
+
+        for volume in spec.get("volumes", []):
+            check(isinstance(volume, str), f"{where}: volume long syntax is not allowed")
+            source = str(volume).split(":")[0]
+            used_volumes.add(source)
+            check(source in declared_volumes, f"{where}: {volume} is not a declared named volume (bind mounts are rejected)")
+        for port in spec.get("ports", []):
+            match = re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", str(port))
+            check(match, f"{where}: port {port!r} must be host:container/proto with no range")
+            check(not match or match[1] == match[2], f"{where}: {port}: host port must equal container port")
+        check(spec.get("ports", []) == PORTS.get(service), f"{where}: ports must be exactly {PORTS.get(service)}")
+        check(
+            not any(str(port).startswith(f"{WIREGUARD_PORT}:") for port in spec.get("ports", [])),
+            f"{where}: {WIREGUARD_PORT} is DappNode's WireGuard port; this package ships AmneziaWG only",
+        )
+
+        env = spec.get("environment") or {}
+        check(isinstance(env, dict), f"{where}: environment must be a mapping")
+        for key, value in (env.items() if isinstance(env, dict) else []):
+            check(isinstance(value, str), f"{where}: environment value of {key} must be a string")
+            check(not SECRET_ENV.search(key), f"{where}: {key} looks like a secret; secrets are generated in-container")
+        check("EGRESS_ISOLATION" not in env, f"{where}: egress isolation is not a setting")
+
+    check(used_volumes == declared_volumes, f"declared but unused volumes: {sorted(declared_volumes - used_volumes)}")
+    # The admin UI must never be published: UPnP forwards every published port.
+    check(not compose["services"][MAIN_SERVICE].get("ports"), "the admin service must not publish host ports")
+    # Only the admin service holds keys and users.
+    for service, spec in compose["services"].items():
+        if service != MAIN_SERVICE:
+            check("state" not in {v[0] for v in mounts(spec).values()}, f"services.{service}: only admin mounts the state volume")
+    # The protocol containers read configs; they never write them.
+    for service in PROTOCOL_SERVICES:
+        mount = mounts(compose["services"][service]).get("/configs")
+        check(mount == ("configs", True), f"services.{service}: /configs must be the configs volume, read-only")
+
+
+def resolve_from(image, defaults):
+    for arg, value in defaults.items():
+        image = image.replace("${" + arg + "}", value)
+    return image
+
+
+def check_dockerfiles(manifest, compose):
+    """SDK rules SPEC-M04 and SPEC-M05, plus pins, users and ports."""
+    for upstream in manifest.get("upstream", []):
+        arg, version = upstream["arg"], upstream["version"]
+        users = {
+            s: spec["build"]["args"][arg]
+            for s, spec in compose["services"].items()
+            if arg in spec.get("build", {}).get("args", {})
+        }
+        check(users, f"no service declares the upstream build arg {arg}")
+        for service, value in users.items():
+            check(value == version, f"services.{service}.build.args.{arg} is {value!r}, manifest says {version!r}")
+
+    upstream_args = {u["arg"] for u in manifest.get("upstream", [])}
+    for service, spec in compose["services"].items():
+        text = dockerfile(compose, service)
+        defaults = dict(re.findall(r"^ARG (\w+)=(\S+)$", text, re.M))
+        build_args = spec["build"].get("args", {})
+        for arg, value in build_args.items():
+            check(defaults.get(arg) == value, f"{service}: Dockerfile default for {arg} differs from the compose build arg")
+        for arg in set(defaults) & upstream_args:
+            check(arg in build_args, f"{service}: Dockerfile uses {arg}, but the compose does not pass it")
+
+        stages = set(re.findall(r"^FROM \S+ AS (\S+)", text, re.M))
+        for image in re.findall(r"^FROM (\S+)", text, re.M):
+            for arch in ("amd64", "arm64"):
+                resolved = resolve_from(image, {**defaults, "TARGETARCH": arch})
+                if resolved == "scratch" or resolved in stages:
+                    continue
+                check(re.search(r"@sha256:[a-f0-9]{64}$", resolved), f"{service}: base image {resolved} is not pinned by digest")
+        for add in re.findall(r"^ADD ((?:.*\\\n)*.*)$", text, re.M):
+            if "https://" in add:
+                check(re.search(r"--checksum=sha256:[a-f0-9]{64}", add), f"{service}: a remote ADD has no --checksum")
+        check(not re.search(r"\b(curl|wget)\b", re.sub(r"^#.*$", "", text, flags=re.M)), f"{service}: download with ADD --checksum, not curl or wget")
+        check(not re.search(r"^\s*(RUN .*)?pip3? install", text, re.M), f"{service}: no unpinned pip installs")
+
+        users = re.findall(r"^USER (\S+)$", text, re.M)
+        check(users and users[-1] == RUN_AS[service], f"{service}: the image must end as USER {RUN_AS[service]}")
+
+        exposed = {
+            (port, proto or "tcp")
+            for port, proto in re.findall(r"\b(\d+)(?:/(tcp|udp))?", " ".join(re.findall(r"^EXPOSE (.+)$", text, re.M)))
+        }
+        published = {(m[2], m[3]) for m in (re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", p) for p in spec.get("ports", [])) if m}
+        check(
+            exposed == published | INTERNAL_PORTS[service],
+            f"{service}: EXPOSE in the Dockerfile must be the compose ports plus {sorted(INTERNAL_PORTS[service])}",
+        )
+
+    for service in PROTOCOL_SERVICES:
+        entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
+        check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
+
+    entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    # MoaV's sing-box entrypoint skips log scrubbing when its FIFO is left over
+    # from the previous run. DappNode has no tmpfs, so the entrypoint clears it.
+    # What is written to /tmp for this run has to come after that.
+    order = [code.find(step) for step in ("find /tmp -mindepth 1 -delete\n", "> \"$PINNED_CONFIG\"", "\nexec /entrypoint.sh\n")]
+    check(
+        -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
+        "singbox: the entrypoint must empty /tmp, then write the pinned config, then run MoaV's entrypoint, "
+        "or a restart logs destinations unscrubbed",
+    )
+
+    # The Clash API stays on localhost with the exporter beside it. Neither end
+    # may come from the image or the compose environment, where the owner or a
+    # later edit could move it onto the shared network.
+    check(
+        re.search(rf"^CLASH_LISTEN={re.escape(CLASH_LISTEN)}$", code, re.M),
+        f"singbox: the entrypoint must fix the Clash API at {CLASH_LISTEN}",
+    )
+    check(
+        re.search(r'^export CLASH_API="http://\$\{CLASH_LISTEN\}"$', code, re.M),
+        "singbox: the entrypoint must point the exporter at the address it pins sing-box to",
+    )
+    check(
+        re.search(r"\.experimental\.clash_api = \{external_controller: env\.CLASH_LISTEN, secret: env\.CLASH_SECRET\}", code),
+        "singbox: the entrypoint must overwrite the rendered config's clash_api with the pinned address and secret",
+    )
+    check(
+        re.search(r'^\s*CLASH_TOKEN="\$CLASH_SECRET" python3 -u /app/singbox/main\.py', code, re.M),
+        "singbox: the entrypoint must start MoaV's sing-box exporter with this run's Clash API secret",
+    )
+    check(not re.search(r"^export CLASH_(SECRET|TOKEN)\b", code, re.M), "singbox: the Clash API secret must not be exported")
+    for service in compose["services"]:
+        check(
+            not re.search(r"\bCLASH_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)),
+            f"{service}: no CLASH_* in the image environment; the singbox entrypoint owns the Clash API address",
+        )
+        check(
+            not any(key.startswith("CLASH_") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no CLASH_* in the compose environment",
+        )
+    # Xray's stats API stays on localhost as well, read-only. MoaV's entrypoint
+    # reads a fixed path, so the pinned copy is written there; `configs` is
+    # read-only and cannot hold it.
+    entrypoint = (PKG / "xray" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    check(
+        re.search(rf"^API_LISTEN={re.escape(XRAY_API_LISTEN)}$", code, re.M)
+        and re.search(rf"^API_PORT={XRAY_API_PORT}$", code, re.M),
+        f"xray: the entrypoint must fix the stats API at {XRAY_API_LISTEN}:{XRAY_API_PORT}",
+    )
+    check(
+        re.search(r'\.api = \{tag: "api", services: \["StatsService"\]\}', code) and "HandlerService" not in code,
+        "xray: the entrypoint must overwrite the rendered config's api with StatsService alone",
+    )
+    check(
+        re.search(r'\{tag: "api-in", listen: env\.API_LISTEN, port: \(env\.API_PORT \| tonumber\),', code)
+        and re.search(r'select\(\.tag != "api-in"\)', code),
+        "xray: the entrypoint must replace the rendered config's api-in inbound with the pinned one",
+    )
+    check(
+        re.search(r'\[\{type: "field", inboundTag: \["api-in"\], outboundTag: "api"\}\]', code)
+        and re.search(r'select\(\.outboundTag != "api" and \.outboundTag != \$was\)', code),
+        "xray: the entrypoint must leave api-in as the only route to the stats API",
+    )
+    check(
+        re.search(r"^PINNED_CONFIG=/etc/xray/config\.json$", code, re.M)
+        and re.search(r"^SOURCE_CONFIG=/configs/xray/config\.json$", code, re.M),
+        "xray: the entrypoint must read the configs volume and write the pinned copy where MoaV's entrypoint reads",
+    )
+    order = [code.find(step) for step in ('"$SOURCE_CONFIG" > "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n")]
+    check(
+        -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
+        "xray: the entrypoint must write the pinned config, then run MoaV's entrypoint",
+    )
+    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "xray"), flags=re.M)
+    check(
+        f"grep -q 'xray api statsquery -s {XRAY_API_LISTEN}:{XRAY_API_PORT} ' /entrypoint.sh" in xray_image,
+        "xray: the build must fail if MoaV's entrypoint stops querying the pinned stats API address",
+    )
+    check(
+        "ln -s" not in xray_image and re.search(r"chown 2000:2000 .*/etc/xray\b", xray_image),
+        "xray: /etc/xray must be the container's own directory, owned by uid 2000, not a link into configs",
+    )
+
+    check_awg(compose)
+
+    # Each exporter where its data is: sing-box's with sing-box, Xray's and
+    # AmneziaWG's reading what their containers publish on a volume.
+    check("/app/singbox/main.py" in dockerfile(compose, "singbox"), "singbox: the image must carry MoaV's sing-box exporter")
+    check(
+        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "exporters"), flags=re.M),
+        "exporters: the sing-box exporter lives in the singbox image",
+    )
+    check(
+        mounts(compose["services"]["exporters"])
+        == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True)},
+        "services.exporters: mounts the metrics and awgmetrics volumes, read-only, and nothing else",
+    )
+
+
+def check_awg(compose):
+    """AmneziaWG: the listen port, what leaves the container, and the stop."""
+    entrypoint = (PKG / "awg" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "awg"), flags=re.M)
+
+    # MoaV's entrypoint reads a fixed path, so the pinned copy is written
+    # there; `configs` is read-only and cannot hold it.
+    check(
+        re.search(r"^SOURCE_CONFIG=/configs/amneziawg/awg0\.conf$", code, re.M)
+        and re.search(r"^PINNED_CONFIG=/etc/amneziawg/awg0\.conf$", code, re.M),
+        "awg: the entrypoint must read the configs volume and write the pinned copy where MoaV's entrypoint reads",
+    )
+    check(
+        "ln -s" not in image and re.search(r"mkdir -m 700 /etc/amneziawg\b", image),
+        "awg: /etc/amneziawg must be the container's own directory, mode 700, not a link into configs",
+    )
+    # A package cannot learn a remapped host port, and without a ListenPort the
+    # daemon picks one at random.
+    check(
+        re.search(rf"^LISTEN_PORT={AWG_PORT}$", code, re.M)
+        and 'print "ListenPort = " port' in code
+        and re.search(r"listenport\[\[:space:\]\]\*=/ \{ next \}", code),
+        f"awg: the entrypoint must replace the rendered config's ListenPort with {AWG_PORT}",
+    )
+    check(PORTS["awg"] == [f"{AWG_PORT}:{AWG_PORT}/udp"], "awg: the published port must be the pinned listen port")
+
+    # What the exporter reads is written here, filtered. `awg show` in full
+    # carries the obfuscation parameters, the client addresses and, with header
+    # protection on, that key; `dump` and `showconf` carry the private key.
+    check(
+        re.search(r"^export METRICS_STATE_DIR=/nonexistent$", code, re.M),
+        "awg: the entrypoint must point MoaV's own state publishing at nothing",
+    )
+    check(
+        re.search(rf"^PUBLISH_DIR={re.escape(AWG_PUBLISH_DIR)}$", code, re.M)
+        and mounts(compose["services"]["awg"]).get(AWG_PUBLISH_DIR) == ("awgmetrics", False),
+        f"awg: the entrypoint must publish to the awgmetrics volume at {AWG_PUBLISH_DIR}",
+    )
+    shown = re.findall(r"\bawg (show\w*)([^|\n]*)", code)
+    check(
+        shown == [("show", ' "$INTERFACE" 2>/dev/null ')],
+        "awg: the entrypoint may read the interface with `awg show \"$INTERFACE\"` only, and only through the filter",
+    )
+    kept = re.search(r"/\^  \(([a-z |]+)\): /", code)
+    check(
+        kept and set(kept[1].split("|")) == {"public key", "listening port", "allowed ips", "latest handshake", "transfer"},
+        "awg: the published state keeps the public keys, the port, the allowed addresses, the handshakes and the counters only",
+    )
+    exporter = re.sub(r"^\s*#.*$", "", (PKG / "exporters" / "entrypoint.sh").read_text(), flags=re.M)
+    for file in ("awg-show.txt", "awg0.conf"):
+        check(
+            f'"$PUBLISH_DIR/{file}"' in code and f'"$AWG_DIR/{file}"' in exporter,
+            f"awg: {file} must be published by the awg entrypoint and read by the exporters entrypoint",
+        )
+    check(
+        re.search(rf"^AWG_DIR={re.escape(AWG_EXPORTER_DIR)}$", exporter, re.M)
+        and re.search(r'^\s*AWG_STATE_FILE="\$AWG_STATE" python -u /app/amneziawg/main\.py &$', exporter, re.M),
+        "exporters: the entrypoint must start MoaV's AmneziaWG exporter on the state file `awg` publishes",
+    )
+
+    # MoaV's entrypoint leaves a copy of the config, private key included, in
+    # /tmp. DappNode has no tmpfs, so it is cleared before the next run; then
+    # the pinned copy is written, then MoaV's entrypoint runs, as a child so
+    # that a stop reaches it.
+    order = [code.find(step) for step in ("find /tmp -mindepth 1 -delete\n", '"$SOURCE_CONFIG" > "$PINNED_CONFIG"', "\n/entrypoint.sh &\n")]
+    check(
+        -1 not in order and order == sorted(order),
+        "awg: the entrypoint must empty /tmp, then write the pinned config, then run MoaV's entrypoint",
+    )
+    check(
+        "exec /entrypoint.sh" not in code
+        and re.search(r"^trap stop TERM INT$", code, re.M)
+        and 'pkill -TERM -P "$MOAV_PID" sleep' in code,
+        "awg: MoaV's entrypoint must run as a child, with a stop handler that ends its sleep",
+    )
+    for needle, what in (
+        ("""grep -q '^CONFIG_FILE="/etc/amneziawg/awg0.conf"$' /entrypoint.sh""", "reading /etc/amneziawg/awg0.conf"),
+        ("""grep -q '^INTERFACE="awg0"$' /entrypoint.sh""", "naming the interface awg0"),
+        ("""grep -q '^egress_firewall "\\$INTERFACE" || { .*exit 1; }$' /entrypoint.sh""", "failing when the egress rules cannot be installed"),
+        ("""grep -q '^    \\[ -d "\\$METRICS_STATE_DIR" \\] || return 0$' /entrypoint.sh""", "skipping its own state file when the directory is missing"),
+        ("""grep -q '^    sleep 15$' /entrypoint.sh""", "sleeping in the foreground"),
+    ):
+        check(needle in image, f"awg: the build must fail if MoaV's entrypoint stops {what}")
+
+
+def check_wizard(wizard, compose):
+    check(wizard.get("version") == "2", 'setup wizard version must be the string "2"')
+    ids = [f.get("id") for f in wizard.get("fields", [])]
+    check(len(ids) == len(set(ids)), "setup wizard field ids must be unique")
+    for field in wizard.get("fields", []):
+        for key in ("id", "title", "description"):
+            check(key in field, f"wizard field {field.get('id')} is missing {key}")
+        target = field.get("target", {})
+        check(target.get("type") == "environment", f"wizard field {field['id']}: only environment targets (no portMapping)")
+        check(not field.get("secret"), f"wizard field {field['id']}: no secrets in the wizard; they would be readable as environment")
+        env = compose["services"].get(target.get("service"), {}).get("environment", {})
+        check(target.get("name") in env, f"wizard field {field['id']} targets an env var the compose does not define")
+        default = env.get(target.get("name"))
+        if default is not None and "pattern" in field:
+            check(re.fullmatch(field["pattern"], default), f"wizard field {field['id']}: the compose default does not match its pattern")
+        if default is not None and "enum" in field:
+            check(default in field["enum"], f"wizard field {field['id']}: the compose default is not one of its enum values")
+
+
+def check_targets(targets, compose, manifest):
+    short = short_name(manifest["name"])
+    check(
+        {(e.get("labels", {}).get("job"), tuple(e.get("targets", []))) for e in targets}
+        == {
+            ("singbox-users", (f"singbox.{short}.dappnode:9102",)),
+            ("xray-users", (f"exporters.{short}.dappnode:9103",)),
+            ("amneziawg", (f"exporters.{short}.dappnode:9587",)),
+        },
+        "the Prometheus targets must be the sing-box exporter in singbox (:9102), and the Xray (:9103) and AmneziaWG "
+        "(:9587) exporters in exporters",
+    )
+    for entry in targets:
+        check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
+        for target in entry.get("targets", []):
+            match = re.fullmatch(rf"([\w-]+)\.{re.escape(short)}\.dappnode:(\d+)", target)
+            check(match, f"target {target} must be <service>.{short}.dappnode:<port>")
+            if not match:
+                continue
+            check(match[1] in compose["services"], f"target {target} names an unknown service")
+            if match[1] in compose["services"]:
+                exposed = re.findall(r"\b(\d+)\b", " ".join(re.findall(r"^EXPOSE (.+)$", dockerfile(compose, match[1]), re.M)))
+                check(match[2] in exposed, f"target {target}: the port is not exposed by the {match[1]} image")
+
+
+def check_dashboard(path, manifest):
+    dashboard = json.loads(path.read_text())
+    short = short_name(manifest["name"])
+    uid = dashboard.get("uid", "")
+    check(uid.startswith(short), f"{path.name}: dashboard uid must start with {short}")
+    check(len(re.sub(r"[\W_]+", "-", uid)) <= 40, f"{path.name}: dashboard uid is longer than 40 characters once sanitised")
+    check("__inputs" not in dashboard, f"{path.name}: the DMS manager does not substitute __inputs")
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "datasource" in node:
+                check(
+                    node["datasource"] == {"type": "prometheus", "uid": DMS_DATASOURCE_UID},
+                    f"{path.name}: datasource {node['datasource']!r} is not the DMS Prometheus datasource",
+                )
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(dashboard)
+    return uid
+
+
+def check_docs(files):
+    """docs/DECISIONS.md, sections 3 and 4, and docs/ROADMAP.md, Phase 2."""
+    started = files["gettingStarted"].read_text()
+    head = "\n".join(started.splitlines()[:25]).lower()
+    check("home ip" in head and "exit" in head, "getting-started.md must state the residential exit near the top")
+    lowered = started.lower()
+    check("egress isolation" in lowered, "getting-started.md must describe egress isolation")
+    check("snowflake" in lowered and "conduit" in lowered, "getting-started.md must say how Snowflake and Conduit differ")
+    check("domain" in lowered, "getting-started.md must cover the domainless caveats")
+
+    disclaimer = files["disclaimer"].read_text().lower()
+    for word in ("exit", "isp", "law", "abuse"):
+        check(word in disclaimer, f"disclaimer.md must cover: {word}")
+
+    control_plane = PKG / "CONTROL_PLANE.md"
+    check(control_plane.is_file(), "CONTROL_PLANE.md is missing")
+    for path in [PKG / "admin" / "entrypoint.sh"] + [PKG / s / "dappnode-entrypoint.sh" for s in PROTOCOL_SERVICES]:
+        text = path.read_text()
+        check("STUB(control-plane)" in text and "TODO(control-plane)" in text, f"{path.relative_to(PKG)}: the control-plane stub must stay marked")
+
+
+def main():
+    files = release_files()
+    if errors:
+        return
+    manifest = json.loads(files["manifest"].read_text())
+    compose_raw = files["compose"].read_text()
+    compose = yaml.safe_load(compose_raw)
+    wizard = yaml.safe_load(files["setupWizard"].read_text())
+    targets = yaml.safe_load(files["prometheusTargets"].read_text())
+
+    check_compose(compose, manifest, compose_raw)
+    if errors:
+        return
+    check_manifest(manifest, compose)
+    check_dockerfiles(manifest, compose)
+    check_wizard(wizard, compose)
+    check_targets(targets, compose, manifest)
+    uids = [check_dashboard(path, manifest) for path in files["grafanaDashboards"]]
+    check(len(uids) == len(set(uids)), "dashboard uids must be unique")
+    check_docs(files)
+    check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
+
+
+if __name__ == "__main__":
+    main()
+    if errors:
+        print(f"moav: {len(errors)} problem(s)")
+        for error in errors:
+            print(f"  - {error}")
+        sys.exit(1)
+    print("moav: all checks passed")
