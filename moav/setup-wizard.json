@@ -74,6 +74,18 @@
       "enum": ["true", "false"]
     },
     {
+      "id": "ENABLE_WSTUNNEL",
+      "target": {
+        "type": "environment",
+        "name": "ENABLE_WSTUNNEL",
+        "service": "moav-admin"
+      },
+      "title": "AmneziaWG over wstunnel",
+      "description": "AmneziaWG wrapped in a WebSocket on port 8080/tcp, for networks that block UDP. It reaches only the package's own AmneziaWG service. A user needs the AmneziaWG config and the wstunnel command that goes with it. It has no encryption of its own beyond AmneziaWG's, and needs no domain.",
+      "required": true,
+      "enum": ["true", "false"]
+    },
+    {
       "id": "REALITY_TARGET",
       "target": {
         "type": "environment",

@@ -26,6 +26,7 @@ PORTS = {
     "moav-singbox": ["4443:4443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
     "moav-xray": ["2096:2096/tcp"],
     "moav-telemt": ["993:993/tcp"],
+    "moav-wstunnel": ["8080:8080/tcp"],
     "moav-awg": ["51821:51821/udp"],
     "moav-exporters": [],
 }
@@ -45,6 +46,7 @@ RUN_AS = {
     "moav-singbox": "2000:2000",
     "moav-xray": "2000:2000",
     "moav-telemt": "2000:2000",
+    "moav-wstunnel": "2000:2000",
     "moav-awg": "0:2000",
     "moav-exporters": "65534:65534",
 }
@@ -55,18 +57,23 @@ INTERNAL_PORTS = {
     "moav-singbox": {("9102", "tcp")},
     "moav-xray": set(),
     "moav-telemt": {("9104", "tcp")},
+    "moav-wstunnel": set(),
     "moav-awg": set(),
     "moav-exporters": {("9103", "tcp"), ("9587", "tcp")},
 }
 # The services that read a config from the configs volume.
-PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-telemt", "moav-awg")
+PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-telemt", "moav-wstunnel", "moav-awg")
 # The ones whose MoaV entrypoint has an EGRESS_ISOLATION switch, pinned on.
 # `moav-telemt` has none: a telemt client cannot name a destination (README,
-# "Capabilities").
+# "Capabilities"). `moav-wstunnel` has none either: its isolation is
+# --restrict-to, one destination, AmneziaWG's own port.
 EGRESS_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
 # telemt's API and raw metrics: control endpoints, so localhost only (docs/
 # DECISIONS.md, section 12). The exporter that polls the API runs in `moav-telemt`.
 TELEMT_API_LISTEN, TELEMT_METRICS_LISTEN, TELEMT_PORT = "127.0.0.1:9091", "127.0.0.1:9090", "993"
+# wstunnel forwards to AmneziaWG's pinned port and to nothing else.
+WSTUNNEL_PORT = "8080"
+WSTUNNEL_RESTRICT = "moav-awg.moav.public.dappnode:51821"
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
@@ -415,6 +422,7 @@ def check_dockerfiles(manifest, compose):
 
     check_awg(compose)
     check_telemt(compose)
+    check_wstunnel(compose)
 
     # Each exporter where its data is: sing-box's with sing-box, Xray's and
     # AmneziaWG's reading what their containers publish on a volume.
@@ -495,6 +503,66 @@ def check_telemt(compose):
         check(
             not any(key.startswith("TELEMT_API") for key in (compose["services"][service].get("environment") or {})),
             f"services.{service}: no TELEMT_API* in the compose environment",
+        )
+
+
+def check_wstunnel(compose):
+    """wstunnel: the one destination it may forward to, the path secret, plain ws:// on the published port."""
+    entrypoint = (PKG / "wstunnel" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-wstunnel"), flags=re.M)
+    spec = compose["services"]["moav-wstunnel"]
+
+    # --restrict-to is what keeps this from being a generic forwarder: AmneziaWG's
+    # listener, by the awg service's alias, and nothing else.
+    check(
+        re.search(rf"^export WSTUNNEL_RESTRICT={re.escape(WSTUNNEL_RESTRICT)}$", code, re.M),
+        f"wstunnel: the entrypoint must pin the one destination to {WSTUNNEL_RESTRICT}",
+    )
+    check(
+        WSTUNNEL_RESTRICT == f"moav-awg.{short_name(PACKAGE_NAME)}.dappnode:{AWG_PORT}",
+        "wstunnel: the destination must be the moav-awg alias and AmneziaWG's pinned port",
+    )
+    check(
+        re.search(rf"^export WSTUNNEL_LISTEN=0\.0\.0\.0:{WSTUNNEL_PORT}$", code, re.M)
+        and re.search(r"^export DOMAIN=$", code, re.M)
+        and re.search(r"^export RUST_LOG=warn$", code, re.M)
+        and PORTS["moav-wstunnel"] == [f"{WSTUNNEL_PORT}:{WSTUNNEL_PORT}/tcp"],
+        "wstunnel: the entrypoint must pin plain ws:// on the published port, with no domain, and the log at warn",
+    )
+    check(
+        re.search(r"^SOURCE_SECRET=/configs/wstunnel/path\.secret$", code, re.M)
+        and re.search(r"^PINNED_SECRET=/state/keys/wstunnel-path\.secret$", code, re.M)
+        and "grep -Eq '^[A-Za-z0-9_-]{16,128}$'" in code,
+        "wstunnel: the entrypoint must read the path secret from configs, check its shape, and write it where MoaV's entrypoint reads",
+    )
+    check(
+        [code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"', "\nexec /entrypoint.sh\n")]
+        == sorted(code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"', "\nexec /entrypoint.sh\n"))
+        and -1 not in [code.find(s) for s in ("umask 077\n", '> "$PINNED_SECRET"')]
+        and code.rstrip().endswith("exec /entrypoint.sh"),
+        "wstunnel: the entrypoint must set umask 077, write the pinned secret, then run MoaV's entrypoint",
+    )
+    for needle, what in (
+        ("""grep -q '^    exec setpriv --reuid=moav --regid=moav --init-groups /app/wstunnel "\\$@"$' /entrypoint.sh""", "ending in the one setpriv call"),
+        ("""grep -q '^\\[ -f /state/keys/wstunnel-path.secret \\] && SECRET=""", "reading the path secret from /state/keys"),
+        ("""grep -q '^set -- server --restrict-to "\\$WSTUNNEL_RESTRICT"$' /entrypoint.sh""", "passing --restrict-to"),
+    ):
+        check(needle in image, f"wstunnel: the build must fail if MoaV's entrypoint stops {what}")
+    # No capability, no device, and only the configs volume, read-only.
+    check(not spec.get("cap_add") and not spec.get("devices"), "services.moav-wstunnel: no cap_add and no devices; 8080 is not a privileged port")
+    check(
+        mounts(spec) == {"/configs": ("configs", True)},
+        "services.moav-wstunnel: mounts the configs volume read-only and nothing else",
+    )
+    check(
+        not re.search(r"^\s*ENV\b.*\bWSTUNNEL_\w+=", dockerfile(compose, "moav-wstunnel"), flags=re.M),
+        "wstunnel: no WSTUNNEL_* in the image environment; the entrypoint owns the destination",
+    )
+    for service in compose["services"]:
+        check(
+            not any(key.startswith(("WSTUNNEL_", "DOMAIN", "RUST_LOG")) for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no WSTUNNEL_*, DOMAIN or RUST_LOG in the compose environment",
         )
 
 
