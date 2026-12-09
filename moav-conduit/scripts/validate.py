@@ -193,6 +193,31 @@ def check_versions(manifest, compose):
     check((PKG / "exporter" / "main.py").is_file(), "exporter/main.py is missing")
 
 
+def check_entrypoint():
+    """The Ryve claim link is the station's private key (see the entrypoint)."""
+    text = (PKG / "relay" / "dappnode-entrypoint.sh").read_text()
+    code = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    # The raw key may be read and put into the payload; it must never reach an
+    # output command, an export or an environment assignment for a child.
+    for line in code:
+        if re.search(r"privateKeyBase64", line) and not re.search(r"\bgrep -o\b", line):
+            check(False, f"entrypoint mentions privateKeyBase64 outside the one grep that reads it: {line.strip()}")
+        if re.search(r"\$\{?PRIVATE_KEY\b", line):
+            printed = re.search(r"\b(echo|printf|log|tee|cat)\b", line) and not re.match(r"\s*(payload=|case )", line)
+            check(not printed, f"entrypoint prints the raw key: {line.strip()}")
+    check(not re.search(r"\bexport\s+PRIVATE_KEY", text), "the raw key must not be exported or passed in a child's environment")
+    check("(y\\/n)" in text and "grep -vi 'private key'" in text, "entrypoint must drop the CLI's private-key prompt from the log")
+    check(re.search(r"chmod 600 \"\$CLAIM_PNG\"", text), "entrypoint must chmod the claim QR PNG to 600")
+    check("umask 077" in text, "the claim helper must run under umask 077")
+    for key in ("ryve-claim-link", "ryve-how-to"):
+        check(re.search(rf"data_send {key} ", text), f"entrypoint never puts {key} on the package page")
+    for call in re.findall(r"^.*\bwget\b.*$", "\n".join(code), re.M):
+        check(" -q " in call, "every wget in the entrypoint must be quiet (-q): it would print the URL, which holds the link")
+    # The helper runs in the background, before the relay takes over the process.
+    check(re.search(r"\) &\n\nlog \"relay up to", text), "the claim helper must start in the background before the exec")
+    check(re.search(r"\nexec /usr/local/bin/conduit start \\\n(?:[^\n]*\\\n)*[^\n]*\n?\Z", text), "the entrypoint must end in exec conduit start")
+
+
 def check_wizard(wizard, compose):
     check(wizard.get("version") == "2", 'setup wizard version must be the string "2"')
     for field in wizard.get("fields", []):
@@ -282,6 +307,7 @@ def main():
     check_manifest(manifest)
     check_compose(compose, manifest, compose_raw)
     check_versions(manifest, compose)
+    check_entrypoint()
     check_wizard(wizard, compose)
     check_targets(targets, compose, manifest)
     check_dashboard(dashboard, manifest)
