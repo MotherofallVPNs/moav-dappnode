@@ -50,6 +50,18 @@
       "enum": ["true", "false"]
     },
     {
+      "id": "ENABLE_AMNEZIAWG",
+      "target": {
+        "type": "environment",
+        "name": "ENABLE_AMNEZIAWG",
+        "service": "admin"
+      },
+      "title": "AmneziaWG",
+      "description": "AmneziaWG on port 51821/udp: a WireGuard tunnel made harder to recognise. It is separate from DappNode's own WireGuard, which stays your private way into the node.",
+      "required": true,
+      "enum": ["true", "false"]
+    },
+    {
       "id": "REALITY_TARGET",
       "target": {
         "type": "environment",

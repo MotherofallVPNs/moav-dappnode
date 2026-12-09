@@ -12,7 +12,13 @@
 # IPFS and nothing is published. The package shows up under "My custom
 # packages". Run it again to replace an installed build; volumes are kept.
 #
-# Both endpoints want an admin browser session. Root on the node can mint one
+# /rpc takes 100 kB at most, and the manifest carries the dashboards. A request
+# over that goes to POST /mcp, which runs the same install as the MCP tool
+# `dappnode_install_dev_package`. DAPPMANAGER lists that tool only while
+# "mutating MCP tools" are allowed on the node. If they are not, this script
+# allows them for the one call and puts the setting back.
+#
+# Every endpoint wants an admin browser session. Root on the node can mint one
 # from the sessions secret in DNCORE, so no password is asked for. The cookie
 # lives in a shell variable for the length of this run: it is not written to
 # disk and not put on a command line.
@@ -34,7 +40,17 @@ done
 docker inspect "$DAPPMANAGER" >/dev/null 2>&1 || die "$DAPPMANAGER is not running; is this a DappNode?"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# Set while this script has switched mutating MCP tools on, see below.
+RESTORE_MCP_MUTATING=""
+cleanup() {
+    if [ -n "$RESTORE_MCP_MUTATING" ]; then
+        RESTORE_MCP_MUTATING=""
+        rpc '{"method":"mcpMutatingToolsSet","params":[{"enabled":false}]}' >/dev/null \
+            || echo "[dev-install] WARNING: could not switch mutating MCP tools off again; do it in the DappNode UI" >&2
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 cd "$PKG"
 mapfile -t IMAGES < <(python3 -I scripts/dev-release.py --images)
@@ -68,24 +84,52 @@ JS
 [ -n "$COOKIE_CONFIG" ] || die "could not mint an admin session"
 
 api() { printf '%s\n' "$COOKIE_CONFIG" | curl --silent --show-error --config - "$@"; }
+# One JSON-RPC call to /rpc. $1 is the body, or @file.
+rpc() { api --fail-with-body --header 'Content-Type: application/json' --data-binary "$1" "$API/rpc"; }
 
 log "uploading $(du -h "$WORK/images.tar" | cut -f1) to $API/upload"
 FILE_ID="$(api --fail-with-body --form "file=@$WORK/images.tar" "$API/upload")"
 [[ "$FILE_ID" =~ ^[A-Za-z0-9_-]+$ ]] || die "unexpected answer from /upload: $FILE_ID"
 
-python3 -I scripts/dev-release.py "$FILE_ID" > "$WORK/request.json"
+TRANSPORT="$(python3 -I scripts/dev-release.py --transport "$FILE_ID")"
+if [ "$TRANSPORT" = rpc ]; then
+    python3 -I scripts/dev-release.py "$FILE_ID" > "$WORK/request.json"
+    log "installing (packageInstallDev, through /rpc)"
+    rpc "@$WORK/request.json" > "$WORK/response.json"
+else
+    python3 -I scripts/dev-release.py --mcp "$FILE_ID" > "$WORK/request.json"
+    log "the request is $(wc -c < "$WORK/request.json") bytes, over the limit of /rpc; installing through /mcp"
+    MUTATING="$(rpc '{"method":"mcpApiKeyGet","params":[]}' \
+        | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["result"]["mutatingToolsEnabled"])')"
+    if [ "$MUTATING" != True ]; then
+        log "allowing mutating MCP tools for this call"
+        RESTORE_MCP_MUTATING=1
+        rpc '{"method":"mcpMutatingToolsSet","params":[{"enabled":true}]}' >/dev/null
+    fi
+    # One stateless request; the answer comes back as an event stream.
+    api --fail-with-body --header 'Content-Type: application/json' \
+        --header 'Accept: application/json, text/event-stream' \
+        --data-binary "@$WORK/request.json" "$API/mcp" > "$WORK/response.json"
+    if [ -n "$RESTORE_MCP_MUTATING" ]; then
+        RESTORE_MCP_MUTATING=""
+        rpc '{"method":"mcpMutatingToolsSet","params":[{"enabled":false}]}' >/dev/null
+        log "mutating MCP tools are off again"
+    fi
+fi
 
-log "installing (packageInstallDev)"
-api --fail-with-body --header 'Content-Type: application/json' \
-    --data-binary "@$WORK/request.json" "$API/rpc" > "$WORK/response.json"
-
-# /rpc answers 200 with {"error": ...} when the call fails.
+# /rpc answers 200 with {"error": ...} when the call fails. /mcp answers 200
+# with `data:` lines, and a failed tool call is a result marked isError.
 python3 -I - "$WORK/response.json" <<'PY'
 import json, sys
-response = json.load(open(sys.argv[1]))
-if "error" in response:
-    error = response["error"]
-    sys.exit("[dev-install] ERROR: " + str(error.get("message")) + "\n" + str(error.get("data", "")))
+raw = open(sys.argv[1]).read()
+answers = [json.loads(line[5:]) for line in raw.splitlines() if line.startswith("data:")] or [json.loads(raw)]
+for answer in answers:
+    if "error" in answer:
+        error = answer["error"]
+        sys.exit("[dev-install] ERROR: " + str(error.get("message")) + "\n" + str(error.get("data", "")))
+    result = answer.get("result")
+    if isinstance(result, dict) and result.get("isError"):
+        sys.exit("[dev-install] ERROR: " + " ".join(part.get("text", "") for part in result.get("content", [])))
 PY
 
 log "installed; containers:"

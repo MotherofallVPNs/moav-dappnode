@@ -1,13 +1,13 @@
 {
   "name": "moav.public.dappnode.eth",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "shortDescription": "Self-hosted censorship circumvention server",
-  "description": "Run a [MoaV](https://moav.sh) server on your DappNode for people you choose, so they can reach the open internet from a censored network. This first release needs no domain and no certificate. It carries Reality, Shadowsocks-2022 and Snell on sing-box, and XHTTP on Xray.\n\n**Your home connection is the exit.** The people you give access to browse from your IP address. Read the disclaimer before installing. If you only want to donate bandwidth without being an exit, install `moav-snowflake.public.dappnode.eth` instead.\n\nPeople who use the server cannot reach your home network, your DappNode or its other packages.\n\n**Scaffold: the control plane that creates keys, users and configs is not built yet. This version installs and relays nothing.**",
+  "description": "Run a [MoaV](https://moav.sh) server on your DappNode for people you choose, so they can reach the open internet from a censored network. This first release needs no domain and no certificate. It carries Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, and AmneziaWG.\n\n**Your home connection is the exit.** The people you give access to browse from your IP address. Read the disclaimer before installing. If you only want to donate bandwidth without being an exit, install `moav-snowflake.public.dappnode.eth` instead.\n\nPeople who use the server cannot reach your home network, your DappNode or its other packages.\n\n**Scaffold: the control plane that creates keys, users and configs is not built yet. This version installs and relays nothing.**",
   "type": "service",
   "author": "MoaV Contributors (https://github.com/MotherofallVPNs)",
   "license": "MIT",
   "categories": ["Communications"],
-  "keywords": ["censorship", "circumvention", "proxy", "reality", "shadowsocks", "moav"],
+  "keywords": ["censorship", "circumvention", "proxy", "reality", "shadowsocks", "amneziawg", "moav"],
   "architectures": ["linux/amd64", "linux/arm64"],
   "mainService": "admin",
   "upstream": [
@@ -25,6 +25,16 @@
       "repo": "XTLS/Xray-core",
       "version": "v26.11.9",
       "arg": "XRAY_VERSION"
+    },
+    {
+      "repo": "amnezia-vpn/amneziawg-go",
+      "version": "v3.1.20261116",
+      "arg": "AMNEZIAWG_GO_VERSION"
+    },
+    {
+      "repo": "amnezia-vpn/amneziawg-tools",
+      "version": "v3.1.20260812",
+      "arg": "AWGTOOLS_VERSION"
     }
   ],
   "requirements": {

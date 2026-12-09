@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive the DMS dashboards from MoaV's sing-box and Xray dashboards.
+"""Derive the DMS dashboards from MoaV's sing-box, Xray and AmneziaWG dashboards.
 
 MoaV stays the single source for the panels. This script fetches each MoaV
 dashboard at the release pinned in dappnode_package.json, checks its SHA-256,
@@ -9,7 +9,7 @@ and applies the changes DMS needs:
   * dashboard uid prefixed with the package short name, so the DMS manager
     imports it unchanged
 
-Everything else is kept as is. Neither dashboard filters on a `job` label.
+Everything else is kept as is. None of the dashboards filters on a `job` label.
 
 Usage:
     scripts/gen-dms-dashboards.py            # rewrite the *-grafana-dashboard.json files
@@ -40,6 +40,11 @@ DASHBOARDS = {
         "da66df56ca40527ac2990acd37365fd37d5ed6eeebaac5751bcef956a9fcdb3b",
         "xray",
         "xray-grafana-dashboard.json",
+    ),
+    "amneziawg.json": (
+        "05c72919818c945ebb3df498646bf752c0d8a4f02c8b9e91a187a362447e1dbd",
+        "amneziawg",
+        "amneziawg-grafana-dashboard.json",
     ),
 }
 

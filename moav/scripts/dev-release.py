@@ -9,12 +9,18 @@ manager reads the last two back from `/package-manifest/<dnpName>`.
 `packageInstallDev` takes the manifest as it is given and folds nothing, so a
 bare `dappnode_package.json` installs a package with no disclaimer and no
 monitoring. This script does the folding, with the same file patterns and the
-same field shapes, and prints the JSON-RPC body for `POST /rpc`.
+same field shapes, and prints the request body.
+
+There are two ways in, and the same call behind both. `POST /rpc` takes 100 kB
+at most, and the dashboards alone are close to that. `POST /mcp` takes far
+more; there the call is the MCP tool `dappnode_install_dev_package`.
 
 Stdlib only. Used by dev-install.sh; see ../README.md, "Install on a node".
 
-    dev-release.py <imageFileId>     the request body, on stdout
-    dev-release.py --images          the image tags the tarball must hold
+    dev-release.py <imageFileId>               the /rpc body; fails if over its limit
+    dev-release.py --mcp <imageFileId>         the /mcp body
+    dev-release.py --transport <imageFileId>   "rpc" if the /rpc body fits, else "mcp"
+    dev-release.py --images                    the image tags the tarball must hold
 """
 
 import json
@@ -23,7 +29,11 @@ import sys
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
+# DNP_DAPPMANAGER packages/dappmanager/src/api/startHttpApi.ts: /rpc is parsed
+# with body-parser's default limit, /mcp with one image-upload chunk (1 MiB as
+# base64) plus 256 kB.
 RPC_BODY_LIMIT = 100 * 1024
+MCP_BODY_LIMIT = -(-1024 * 1024 // 3) * 4 + 256 * 1024
 
 # DNP_DAPPMANAGER packages/types/src/releaseFiles.ts. Only the package root is
 # scanned, as on a node.
@@ -64,31 +74,62 @@ def image_tags(manifest):
     return [f"{service}.{manifest['name']}:{manifest['version']}" for service in services]
 
 
+def install_params(manifest, image_file_id):
+    return {
+        "manifest": manifest,
+        # Both are parsed as YAML on the node; JSON is YAML.
+        "compose": find("compose").read_text(),
+        "setupWizard": find("setupWizard").read_text(),
+        "imageFileId": image_file_id,
+    }
+
+
+def rpc_body(manifest, image_file_id):
+    request = {"method": "packageInstallDev", "params": [install_params(manifest, image_file_id)]}
+    return json.dumps(request, separators=(",", ":"))
+
+
+def mcp_body(manifest, image_file_id):
+    """The same call as one stateless MCP request. The tool is listed only
+    while the node allows mutating MCP tools; dev-install.sh sees to that."""
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "dappnode_install_dev_package", "arguments": install_params(manifest, image_file_id)},
+    }
+    return json.dumps(request, separators=(",", ":"))
+
+
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    mode = "rpc"
+    if args and args[0] in ("--images", "--mcp", "--transport"):
+        mode = args.pop(0)[2:]
+    if len(args) != (0 if mode == "images" else 1) or args and args[0].startswith("-"):
         sys.exit(__doc__)
     manifest = release_manifest()
-    if sys.argv[1] == "--images":
+    if mode == "images":
         print("\n".join(image_tags(manifest)))
         return
-    request = {
-        "method": "packageInstallDev",
-        "params": [
-            {
-                "manifest": manifest,
-                # Both are parsed as YAML on the node; JSON is YAML.
-                "compose": find("compose").read_text(),
-                "setupWizard": find("setupWizard").read_text(),
-                "imageFileId": sys.argv[1],
-            }
-        ],
-    }
-    body = json.dumps(request, separators=(",", ":"))
-    # DAPPMANAGER parses /rpc with body-parser's default limit, 100 kB. The two
-    # dashboards are most of the body, so say so here and not as an HTTP 413.
-    if len(body.encode()) > RPC_BODY_LIMIT:
-        sys.exit(f"dev-release: the request is {len(body.encode())} bytes, over the {RPC_BODY_LIMIT} byte limit of /rpc")
-    sys.stdout.write(body)
+    rpc = rpc_body(manifest, args[0])
+    fits = len(rpc.encode()) <= RPC_BODY_LIMIT
+    if mode == "transport":
+        print("rpc" if fits else "mcp")
+        return
+    if mode == "rpc":
+        # Say so here and not as an HTTP 413.
+        if not fits:
+            sys.exit(
+                f"dev-release: the request is {len(rpc.encode())} bytes, over the {RPC_BODY_LIMIT} byte limit of /rpc; "
+                "use --mcp"
+            )
+        sys.stdout.write(rpc)
+        return
+    mcp = mcp_body(manifest, args[0])
+    if len(mcp.encode()) > MCP_BODY_LIMIT:
+        sys.exit(f"dev-release: the request is {len(mcp.encode())} bytes, over the {MCP_BODY_LIMIT} byte limit of /mcp")
+    sys.stdout.write(mcp)
 
 
 if __name__ == "__main__":

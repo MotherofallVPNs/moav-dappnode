@@ -12,5 +12,12 @@
       "package": "moav.public.dappnode.eth"
     },
     "targets": ["exporters.moav.public.dappnode:9103"]
+  },
+  {
+    "labels": {
+      "job": "amneziawg",
+      "package": "moav.public.dappnode.eth"
+    },
+    "targets": ["exporters.moav.public.dappnode:9587"]
   }
 ]
