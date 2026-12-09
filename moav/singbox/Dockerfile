@@ -74,6 +74,11 @@ COPY --chmod=755 setpriv-shim.sh /usr/local/bin/setpriv
 RUN [ "$(grep -c 'setpriv' /entrypoint.sh)" = 1 ] && \
     grep -q '^exec setpriv --reuid=moav --regid=moav --init-groups' /entrypoint.sh && \
     [ "$(command -v setpriv)" = /usr/local/bin/setpriv ]
+# dappnode-entrypoint.sh empties /tmp at every start because MoaV's entrypoint
+# skips log scrubbing when its FIFO already exists. Fail the build if the FIFO
+# moves out of /tmp, where that clean-up would no longer reach it.
+RUN grep -q '^RAW_LOG="/tmp/sing-box-raw.fifo"$' /entrypoint.sh && \
+    grep -q 'mkfifo -m 600 "$RAW_LOG"' /entrypoint.sh
 
 # A new named volume takes the ownership of the directory it is mounted on, in
 # whichever container Docker creates first. So every image that mounts a shared
