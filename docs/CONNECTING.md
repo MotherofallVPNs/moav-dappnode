@@ -27,7 +27,7 @@ Notes that are specific to this package:
 
 ## How a user gets a config
 
-Open the admin page (the address and the password reach you as the package's `admin-url` and `admin-password`; see [INSTALL.md](INSTALL.md#after-the-install)). Under **Users**, type a name and press **Create** (or pick a user you already have), and the page opens that person's bundle. Hand them the `moav://` link, or let them scan its QR code, or send the files. The flow, in order:
+Open the admin page (the address and the password reach you as the package's `admin-url` and `admin-password`; see [INSTALL.md](INSTALL.md#after-the-install)). Under **Users**, type a name and press **Create** (or pick a user you already have), and the page opens that person's bundle. Hand them the subscription text or the `moav://` link, or let them scan the QR code of a protocol, or send the files. The flow, in order:
 
 1. **Create** the user: one reconcile writes their credentials to the package's `state`, renders every server config again, and the protocol services pick it up (a few seconds; AmneziaWG without a restart).
 2. **Open the bundle** and give it to them. They import the `moav://` link in [moav-client](https://moav.sh/docs/client/), or use the file for one protocol in a client they already have, or open the Telegram link on a phone.
@@ -36,7 +36,9 @@ Open the admin page (the address and the password reach you as the package's `ad
 It is the same bundle a MoaV server writes, rendered by MoaV's own scripts from the node's keys and that user's credentials:
 
 - **`moav-bundle.txt`**: one [`moav://` URL](https://moav.sh/docs/moav-bundle/) with the whole bundle in it. The page shows it as a link and a QR code, for [moav-client](https://moav.sh/docs/client/) and the apps that take it.
-- **One file per protocol**: `reality.txt` and `reality-singbox.json`, `shadowsocks.txt` and `shadowsocks-singbox.json`, `xhttp-vless.txt`, `snell.txt`, `telegram-proxy-link.txt`, the AmneziaWG `.conf`, and `subscription.txt` (the share links, one per line).
+- **`subscription.txt`**: one text (base64 of the share links, and the `moav://` link) that any client which imports subscriptions takes: copy it, then **Import from clipboard**. The page shows it at the top, as text with a copy button and no QR code. It has no QR code: those apps import it by paste. [Which clients take what](https://moav.sh/docs/CLIENTS/).
+- **A QR code per protocol**: the page shows one beside the link or config for Reality, XHTTP, Shadowsocks-2022, AmneziaWG and AmneziaWG over wstunnel, and the Telegram link, drawn by the package itself (no QR service is called). **Download all** has them as PNG files (`reality-qr.png`, `xhttp-qr.png`, `shadowsocks-qr.png`, `amneziawg-qr.png`, `amneziawg-wstunnel-qr.png`, `telegram-proxy-qr.png`, `moav-qr.png`), and the client guide shows them too.
+- **One file per protocol**: `reality.txt` and `reality-singbox.json`, `shadowsocks.txt` and `shadowsocks-singbox.json`, `xhttp-vless.txt`, `snell.txt`, `telegram-proxy-link.txt` and the AmneziaWG `.conf`.
 - **AmneziaWG over wstunnel**: a second `.conf`, named with `-aws` before the extension, whose endpoint is `127.0.0.1:51820`, and `...-aws-command.txt`, the `wstunnel client` command that goes with it. Run the command, then bring the `-aws` config up.
 - **`README.html`**: the user's own instructions, with their links in it.
 

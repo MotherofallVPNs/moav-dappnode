@@ -1,5 +1,7 @@
 /* What the pages need beyond MoaV's own stylesheet (moav.css, cut from its dashboard). */
-.topbar h1 small { font-size: 0.65rem; color: var(--text-dim); font-weight: 400; margin-left: 0.4rem; }
+.brand { display: inline-flex; align-items: center; gap: 0.55rem; text-decoration: none; color: inherit; }
+.brand img { height: 28px; width: 28px; display: block; }
+.topbar h1 .brand-text { color: var(--text); letter-spacing: 0.01em; }
 .topbar-right { gap: 0.4rem; }
 .hint { color: var(--text-dim); font-size: 0.8rem; line-height: 1.5; }
 .hint code, .footer code { font-family: var(--mono); background: var(--surface2); padding: 0.05rem 0.3rem; border-radius: 3px; }

@@ -1,6 +1,6 @@
 {
   "name": "moav.public.dappnode.eth",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "shortDescription": "Self-hosted censorship circumvention server",
   "description": "Run a [MoaV](https://moav.sh) server on your DappNode for people you choose, so they can reach the open internet from a censored network. It needs no domain and no certificate. It carries Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, AmneziaWG (also inside a WebSocket, for networks that block UDP) and a Telegram proxy.\n\n**Your home connection is the exit.** The people you give access to browse from your IP address. Read the disclaimer before installing. If you only want to donate bandwidth without being an exit, install `moav-snowflake.public.dappnode.eth` instead.\n\nPeople who use the server cannot reach your home network, your DappNode or its other packages.\n\n**Nothing to set up by hand.** At first start the package makes its own keys and your first users, and puts an admin address and password on this page. Open the admin page with them to get each user's client bundle.",
   "type": "service",

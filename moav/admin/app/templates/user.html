@@ -20,11 +20,22 @@
     </div>
 </div>
 
+{% if subscription %}
+<div class="section">
+    <div class="section-head"><h2>Subscription</h2><span class="user-date">one text for any client that imports subscriptions</span></div>
+    <div class="section-body">
+        <pre class="secret" id="subscription">{{ subscription }}</pre>
+        <button class="btn" data-copy="subscription">Copy</button>
+        <p class="hint">A standard V2Ray subscription: copy it, then in the app choose <strong>+</strong>, <strong>Import from clipboard</strong> (or <strong>Subscriptions</strong>, <strong>+</strong>, paste). It brings in every V2Ray-compatible server (Reality, XHTTP, Shadowsocks) in one step, and carries the <code>moav://</code> link for moav-client. It works in MahsaNG, v2rayNG, Hiddify, Streisand and most V2Ray apps; AmneziaWG and Telegram are set up on their own below. <a href="https://moav.sh/docs/CLIENTS/" target="_blank" rel="noopener noreferrer">Which clients take what</a>.</p>
+    </div>
+</div>
+{% endif %}
+
 {% if moav_link %}
 <div class="section">
-    <div class="section-head"><h2>moav:// link</h2><span class="user-date">every protocol below in one link, for moav-client</span></div>
+    <div class="section-head"><h2>moav:// link</h2><span class="user-date">every protocol below in one link, for <a href="https://github.com/MotherofallVPNs/moav-client" target="_blank" rel="noopener noreferrer">moav-client</a></span></div>
     <div class="section-body qr-row">
-        <div class="qr">{{ moav_qr|safe }}</div>
+        {% if moav_qr %}<div class="qr">{{ moav_qr|safe }}</div>{% endif %}
         <div class="grow">
             <pre class="secret" id="moav-link">{{ moav_link }}</pre>
             <button class="btn" data-copy="moav-link">Copy</button>
@@ -33,18 +44,24 @@
 </div>
 {% endif %}
 
-{% if tg_link %}
+{% for s in sections %}
 <div class="section">
-    <div class="section-head"><h2>Telegram proxy</h2><span class="user-date">open the link in a phone that has Telegram</span></div>
+    <div class="section-head"><h2>{{ s.title }}</h2><span class="user-date">{{ s.about }}</span></div>
     <div class="section-body qr-row">
-        <div class="qr">{{ tg_qr|safe }}</div>
+        {% if s.qr %}<div class="qr">{{ s.qr|safe }}</div>{% endif %}
         <div class="grow">
-            <pre class="secret" id="tg-link">{{ tg_link }}</pre>
-            <button class="btn" data-copy="tg-link">Copy</button>
+            {% if s.kind == "link" %}
+            <pre class="secret" id="sec-{{ s.key }}">{{ s.text }}</pre>
+            <button class="btn" data-copy="sec-{{ s.key }}">Copy</button>
+            {% else %}
+            <p class="hint">The QR is the config in <code>{{ s.file }}</code>: the whole file is under Files below.</p>
+            <a class="btn" href="/users/{{ user.id }}/files/{{ s.file }}">Download {{ s.file }}</a>
+            {% endif %}
+            {% if not s.qr %}<p class="hint">Too long for a QR code: use the {% if s.kind == "link" %}link{% else %}file{% endif %}.</p>{% endif %}
         </div>
     </div>
 </div>
-{% endif %}
+{% endfor %}
 
 <div class="section">
     <div class="section-head"><h2>Files</h2><span class="user-date">{{ files|length }}</span></div>

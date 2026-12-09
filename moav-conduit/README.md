@@ -4,7 +4,7 @@ DappNode package `moav-conduit.public.dappnode.eth`: a [Psiphon Conduit](https:/
 
 Conduit is a **donation relay**, like Snowflake and unlike the `moav` core package. It is not a user tunnel: there is no client config, no link and no invite. Psiphon app users, including people in Iran, are brokered to the station automatically through Psiphon's public pool as soon as it runs. Traffic goes on into the Psiphon network and does not exit from the operator's connection. The operator can also claim the station in Psiphon's Ryve app and make Personal Pairing links for friends ([Ryve claim link](#ryve-claim-link)).
 
-**State: running on the test node (0.1.1). Joined the Psiphon network, and its metrics are queryable in DMS. See [Checked on the test node](#checked-on-the-test-node).**
+**State: running on the test node (0.1.2). Joined the Psiphon network, and its metrics are queryable in DMS. See [Checked on the test node](#checked-on-the-test-node).**
 
 ## Layout
 
@@ -164,6 +164,10 @@ Not checked:
 - [ ] Lifetime totals across a real relay restart on the node. The reset handling is covered by the unit tests only; restarting the relay was left out to keep the 0-restart record clean.
 - [ ] The Grafana dashboard itself was not opened (Grafana asks for a login and no credentials were used). What was checked is that every series in its queries returns data in DMS.
 - [ ] Behaviour with many clients at once, and the 0.5 CPU limit under load.
+
+### 0.1.2: a shorter `ryve-how-to`
+
+Installed over 0.1.1 with `scripts/dev-install.sh moav-conduit`. `ryve-how-to` is now one short sentence (259 characters) and the docs link, `https://moav.sh/docs/protocols/#psiphon-conduit`; DAPPMANAGER's `packageGet` lists it and `ryve-claim-link` (244 characters, unchanged). `conduit-relay` and `conduit-exporter` run the 0.1.2 images with 0 restarts and the identity key is unchanged (its hash was the same before and after). DappNode shows data a package sends as plain text fields, so no QR can be put on the package page: the QR stays in the Logs tab, and the link can be opened on a phone; `getting-started.md` says so.
 
 ## Open points
 

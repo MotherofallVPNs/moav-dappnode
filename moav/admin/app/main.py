@@ -19,7 +19,6 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import segno
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -103,11 +102,6 @@ async def require_password(request: Request, call_next):
     return response
 
 
-def _qr(data: str) -> str:
-    """An inline SVG QR code. Made here, so a link never goes to a QR service."""
-    return segno.make(data, error="m").svg_inline(scale=4, border=2, dark="#000", light="#fff")
-
-
 def _page(request: Request, name: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(request, name, {"host": public_host(), **context})
 
@@ -175,11 +169,11 @@ def _bundle_or_404(user_id: str) -> dict[str, bytes]:
 def user_page(request: Request, user_id: str):
     files = _bundle_or_404(user_id)
     link = bundles.as_text(files, "moav-bundle.txt")
-    tg = bundles.as_text(files, "telegram-proxy-link.txt")
+    sub = bundles.as_text(files, "subscription.txt")
     shown = sorted(n for n in files if n not in ("README.html", "moav-bundle.txt") and not n.endswith(".png"))
     return _page(request, "user.html", user=get_user(user_id), active="users",
-                 moav_link=link, moav_qr=_qr(link) if link else "",
-                 tg_link=tg, tg_qr=_qr(tg) if tg else "",
+                 moav_link=link, moav_qr=bundles.qr_svg(link) if link else "", subscription=sub,
+                 sections=bundles.qr_sections(files),
                  files=[{"name": n, "text": files[n].decode(errors="replace")} for n in shown],
                  has_readme="README.html" in files, protocols=users.protocols_for_users(),
                  wstunnel=any(n.endswith("-command.txt") for n in files))

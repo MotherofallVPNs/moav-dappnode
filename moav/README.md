@@ -2,7 +2,7 @@
 
 DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the services of Phase 3.
 
-**State: 0.5.0, control plane phase 3, installed on the test node. The control plane is complete: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, sends the owner the admin page's address and password through DAPPMANAGER, and gives the owner users, bundles, a status page, a password change, the choice between IP and host name for bundles, and a reachability check with a UPnP and CGNAT warning ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)). What is left is publishing.**
+**State: 0.5.1 (0.5.0 control plane phase 3, plus the admin page polish and QR codes), installed on the test node. The control plane is complete: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, sends the owner the admin page's address and password through DAPPMANAGER, and gives the owner users, bundles, a status page, a password change, the choice between IP and host name for bundles, and a reachability check with a UPnP and CGNAT warning ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)). What is left is publishing.**
 
 ## Layout
 
@@ -389,6 +389,18 @@ Checked on top of phase 2's install (the `state` volume, its users and the owner
 - `python3 -I moav/scripts/validate.py` passes; compose is 4.5 KB; shellcheck is clean at warning level.
 
 Not covered: UPnP on a real router, a node behind CGNAT (the warning was run against made-up addresses and a blocked port), a session in a real browser (the pages were fetched, and the page script was run against a stub of the DOM to check the requests it makes), a phone client, Snell, the Telegram app itself.
+
+### Admin page polish and QR codes (0.5.1, on the test node)
+
+Installed over 0.5.0 with `scripts/dev-install.sh moav`, volumes kept. The pages were fetched with the password check switched off in a throwaway second process of the same code (the real password is shown once and was not at hand); the same container, port 8443, without a password answers 401 on `/`, the logo, a bundle and a POST.
+
+- **Header.** The MoaV logo (`app/static/moav-logo.png`, 112 px, served from `/static/`) and "MoaV on DappNode" beside it; rendered in headless Chrome on the dark theme.
+- **Status page.** With all eight ports reachable it shows one line ("All 8 published ports are reachable from outside. Checked just now.") and the port table, with no UPnP paragraph. With the admin container's connections to 2096/tcp dropped (`iptables` on the node, removed afterwards) the UPnP sentence and the forwarding instructions came back and 2096/tcp read "not reachable: forward it on your router". The `reachability` summary drops its UPnP clause when everything is reachable.
+- **User page.** Sections in order: Subscription (text and a copy button, no QR: it is a base64 blob that subscription apps import by paste), `moav://` (its subtitle links moav-client), then Reality, XHTTP, Shadowsocks-2022, AmneziaWG, AmneziaWG over wstunnel and the Telegram proxy, each with an inline SVG QR drawn by segno. A payload too long for a QR is shown without one. The page opens in about 2.3 s on this half-core container (about 1.2 s before), nearly all of it MoaV's generator, which was already there.
+- **QR PNGs in the zip.** `qrencode` is not in the image, so MoaV wrote none and README.html embedded none (`bundle_readme.py` reads `*-qr.png` while it is made). `bin/qrencode` now stands in: it only writes down what was asked, and one `qrencode --flush`, which the Dockerfile adds to `generate-user.sh` before the README step (a count-checked `sed`, like the Reality port patch), draws them all in one process (`bin/qrencode-flush`, segno; a Python process per QR cost 3.5 s here). `bundles.render()` adds `moav-qr.png` and `amneziawg-wstunnel-qr.png`. The zip lists `reality-qr.png`, `xhttp-qr.png`, `shadowsocks-qr.png`, `snell-qr.png`, `amneziawg-qr.png`, `amneziawg-wstunnel-qr.png`, `telegram-proxy-qr.png` and `moav-qr.png`; the README embeds 22 PNG data URIs and has no empty `src`. All seven QRs of the link and config files, decoded with OpenCV from the downloaded zip, gave back the text of their files. The Telegram QR is `telegram-proxy-qr.png`, the name MoaV's README reads, not `telegram-qr.png`.
+- **One mask.** segno scores eight masks per code in Python; fixing one (any is valid) cut the page's QR time by about three quarters.
+- **Traffic from a UI bundle.** Reality (sing-box client, exit address `68.183.1.154`, direct address different) and AmneziaWG (`amneziawg-go`, handshake, exit address `68.183.1.154`).
+- All services 0 restarts; DMS targets up.
 
 ## To check on the test node
 
