@@ -12,7 +12,7 @@
 # ../README.md, "Metrics".
 #
 # The container runs as uid 2000 from its first process, with every capability
-# dropped but NET_BIND_SERVICE. See ../README.md, "Capabilities".
+# dropped. See ../README.md, "Capabilities".
 #
 # Needs BuildKit 0.13 or newer (Docker 26+) for `ADD --checksum`.
 #
@@ -89,9 +89,9 @@ RUN [ "$(grep -c 'su-exec' /entrypoint.sh)" = 1 ] && \
 # holds every user's secret). `configs` is mounted read-only here; a new named
 # volume takes the owner of the directory it lands on, so that one carries
 # uid 2000 for the admin service.
-RUN mkdir -p /configs /app/cache /app/tlsfront && \
+RUN mkdir -p /configs /app/cache /app/tlsfront /var/lib/moav-status && \
     mkdir -m 700 /etc/telemt && \
-    chown 2000:2000 /configs /app/cache /app/tlsfront /etc/telemt
+    chown 2000:2000 /configs /app/cache /app/tlsfront /var/lib/moav-status /etc/telemt
 
 ENV PYTHONDONTWRITEBYTECODE=1
 

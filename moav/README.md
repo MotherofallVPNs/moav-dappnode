@@ -2,7 +2,7 @@
 
 DappNode package `moav.public.dappnode.eth`: the MoaV core, domainless first. Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, Telegram MTProxy, AmneziaWG and AmneziaWG over wstunnel, and DMS monitoring. Phase 2 of [the roadmap](../docs/ROADMAP.md), with the services of Phase 3.
 
-**State: 0.4.0, control plane phase 2, installed on the test node. A fresh install needs no hand-written config: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, and sends the owner the admin page's address and password through DAPPMANAGER. The owner creates, revokes and regenerates users on that page, with when each was last seen, and opens a user's bundle there. What is left is phase 3: the status page, password rotation, IP or host name, and the UPnP and CGNAT warning ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)).**
+**State: 0.5.0, control plane phase 3, installed on the test node. The control plane is complete: `moav-admin` makes the keys and the first users, renders a config for every protocol that is switched on, sends the owner the admin page's address and password through DAPPMANAGER, and gives the owner users, bundles, a status page, a password change, the choice between IP and host name for bundles, and a reachability check with a UPnP and CGNAT warning ([CONTROL_PLANE.md](CONTROL_PLANE.md), [Checked so far](#checked-so-far)). What is left is publishing.**
 
 ## Layout
 
@@ -26,7 +26,7 @@ moav/
 │   ├── entrypoint.sh
 │   ├── bin/reconcile.sh               identity, users (create, revoke, regenerate, INITIAL_USERS), one config per enabled protocol, .generation
 │   ├── bin/wg                         the two `wg` calls MoaV's key helpers make
-│   └── app/                           auth, DAPPMANAGER data-send, users, last seen, bundles, status, templates
+│   └── app/                           auth, password rotation, DAPPMANAGER data-send, users, last seen, bundles, status, reachability, settings, templates
 ├── singbox/
 │   ├── Dockerfile
 │   ├── dappnode-entrypoint.sh         waits for a config, pins egress isolation and the Clash API, starts the exporter
@@ -61,7 +61,7 @@ The release files sit in the package root because DappNode only looks there. The
 
 | Service | Alias | What it runs | Published ports |
 |---|---|---|---|
-| `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | The control plane: reconciles state into `configs`, serves the admin page on `:8443` (HTTP Basic, behind a login rate limit), renders bundles on demand | none |
+| `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | The control plane: reconciles state into `configs`, serves the admin page on `:8443` (HTTP Basic, behind a login rate limit), renders bundles on demand, shows the status of every protocol, changes the admin password, picks the address bundles carry and checks the published ports from outside | none |
 | `moav-singbox` | `moav-singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
 | `moav-xray` | `moav-xray.moav.public.dappnode` | Xray under MoaV's entrypoint: VLESS + XHTTP + Reality | 2096/tcp |
 | `moav-telemt` | `moav-telemt.moav.public.dappnode` | Telegram MTProxy (telemt, Fake-TLS) under MoaV's entrypoint. MoaV's telemt exporter beside it on `:9104` | 993/tcp |
@@ -69,7 +69,7 @@ The release files sit in the package root because DappNode only looks there. The
 | `moav-awg` | `moav-awg.moav.public.dappnode` | AmneziaWG (userspace `amneziawg-go`) under MoaV's entrypoint | 51821/udp |
 | `moav-exporters` | `moav-exporters.moav.public.dappnode` | MoaV's Xray exporter on `:9103` and its AmneziaWG exporter on `:9587`, and the one writer of the GeoIP database | none |
 
-Volumes: `state` (keys and users, `moav-admin` only), `configs` (rendered configs and the wstunnel path secret; `moav-admin` writes, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-awg` read), `logs` (sing-box's scrubbed log and cache, `moav-singbox` only), `metrics` (Xray's stats snapshots and access log; `moav-xray` writes, `moav-exporters` reads), `awgmetrics` (AmneziaWG's peer state and peer names; `moav-awg` writes, `moav-exporters` reads), `geoip` (DB-IP's country database; `moav-exporters` writes, `moav-singbox` and `moav-exporters` read). The manifest's `backup` covers `state` and `configs`.
+Volumes: `state` (keys and users, `moav-admin` only), `configs` (rendered configs and the wstunnel path secret; `moav-admin` writes, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-awg` read), `logs` (sing-box's scrubbed log and cache, `moav-singbox` only), `metrics` (Xray's stats snapshots and access log; `moav-xray` writes, `moav-exporters` reads), `awgmetrics` (AmneziaWG's peer state, peer names, `ip_forward` and last restart reason; `moav-awg` writes, `moav-exporters` and `moav-admin` read), `status` (why each of `moav-singbox`, `moav-xray`, `moav-telemt` and `moav-wstunnel` last stopped itself; they write, `moav-admin` reads), `geoip` (DB-IP's country database; `moav-exporters` writes, `moav-singbox` and `moav-exporters` read). The manifest's `backup` covers `state` and `configs`.
 
 With no config on the `configs` volume, `moav-singbox`, `moav-xray`, `moav-telemt` and `moav-awg` idle, and `moav-wstunnel` idles with no path secret. That is the state the stub leaves them in. The exporters answer while the protocol containers idle, so the scrape targets are up whenever their containers are.
 
@@ -97,7 +97,7 @@ The traffic series are labelled by inbound. sing-box: `protocol="<type>/<tag>"`,
 
 ## Capabilities
 
-**None, except `NET_ADMIN` on `moav-awg` and `NET_BIND_SERVICE` on `moav-telemt`.** Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-admin`, `moav-singbox`, `moav-xray`, `moav-wstunnel` and `moav-exporters` have no `cap_add` and no devices, and run as a non-root user from their first process: uid 2000 for `moav-admin`, `moav-singbox` (sing-box and its exporter), `moav-xray`, `moav-telemt` (telemt and its exporter) and `moav-wstunnel`, `nobody` (65534) for `moav-exporters`.
+**None, except `NET_ADMIN` on `moav-awg`.** Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-admin`, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-exporters` have no `cap_add` and no devices, and run as a non-root user from their first process: uid 2000 for `moav-admin`, `moav-singbox` (sing-box and its exporter), `moav-xray`, `moav-telemt` (telemt and its exporter) and `moav-wstunnel`, `nobody` (65534) for `moav-exporters`.
 
 `moav-awg` is the exception the roadmap planned for Phase 3: `cap_add: NET_ADMIN` and the device `/dev/net/tun`, for the tun interface, its address and the forwarding and egress rules. DAPPMANAGER lists the capability to the owner at install.
 
@@ -112,7 +112,7 @@ The roadmap allows `NET_BIND_SERVICE` in Phase 2. It is not needed, for two reas
 
 If a DappNode host turns out not to set that sysctl, the fallback is `cap_add: NET_BIND_SERVICE` plus a file capability on the two binaries, at the cost of `no-new-privileges` on those services.
 
-`moav-telemt` is the one service that asks for it anyway: `cap_add: NET_BIND_SERVICE`, as the task for this service said and as the roadmap allows. For uid 2000 it has no effect, for the reason above, and 993 is open to the process without it, so the line is the allowance and not a need. The validator holds it to that capability alone. MoaV's own telemt compose adds `CHOWN`, `SETUID` and `SETGID` as well, for the privilege drop; the `su-exec` shim makes them unnecessary here. `moav-wstunnel` listens on 8080 and has no capability at all (effective, permitted and bounding sets are empty).
+`moav-telemt` asked for it until 0.4.0, as the roadmap allows. It was dropped in 0.5.0: for uid 2000 it had no effect, for the reason above, and telemt binds 993 without it (checked on the test node: the capability sets of the process are empty, 993 listens, and a Fake-TLS client gets Telegram's answer). The validator now requires that `moav-telemt` has no `cap_add`. MoaV's own telemt compose adds `CHOWN`, `SETUID` and `SETGID` as well, for the privilege drop; the `su-exec` shim makes them unnecessary here. `moav-wstunnel` listens on 8080 and has no capability at all (effective, permitted and bounding sets are empty).
 
 **Telemt and wstunnel have no `EGRESS_ISOLATION` switch, and the rules are not installed there.** MoaV's telemt and wstunnel entrypoints have none. A telemt client cannot name a destination: an MTProto connection carries a Telegram data-centre number, and telemt dials Telegram's own addresses for it (and the owner's front site for connections that are not MTProxy). wstunnel is the opposite case, a forwarder, and its isolation is `--restrict-to`: the entrypoint pins the one destination a client may ask for to `moav-awg.moav.public.dappnode:51821`, and AmneziaWG's own forwarding rules then filter what the tunnelled client reaches.
 
@@ -373,13 +373,30 @@ Checked on top of phase 1's install (`user01` came through the upgrade with its 
 
 Not covered: a phone client, the Telegram app itself, a session in a real browser (the pages were fetched, the page script was run against a stub of the DOM to check the requests it makes, and the same requests were made with `curl`), and two administrators changing users at once (changes are serialized by a lock in the app).
 
+### Control plane, phase 3 (0.5.0, on the test node)
+
+Checked on top of phase 2's install (the `state` volume, its users and the owner's password came through the upgrade), with the clients run from this machine in Docker, so that the exit address could be compared with the node's. Every number below is from the node. The Snell toggle, the rotation, the host switch, the AmneziaWG re-pin and the last-seen restart were run on the first 0.5.0 install; the image was then rebuilt with the UDP and CGNAT rule in the reachability check, its summary wording and a 400 for an unknown address choice, and the telemt toggle, reachability (including the blocked port), traffic through every protocol, the rotated password's survival of a reinstall and the secret search were run on that one.
+
+- **Status page.** All seven protocols show enabled, configured, listening and serving (wstunnel: "no exporter"), "7 of 7 listening". `ENABLE_SNELL=false` through `packageSetEnvironment`: after `moav-admin` restarted, the page showed Snell `off`, the other two sing-box protocols `starting` and then `listening`, and "the config changed" as the last restart of the three sing-box protocols; set back to `true` it was `listening` again. The same with `ENABLE_TELEMT`: `off`, "6 of 6", then back to 7 of 7. A fresh `user01` handshake showed in the AmneziaWG table ("6 seconds ago", 2.96 KiB received, 5.98 KiB sent) and `ip_forward is 1`; a peer that never connected says "never". Telemt's live numbers (connections, accepting, traffic) come from its exporter.
+- **Password rotation.** A wrong current password is refused (403, and it counts toward the rate limit); the right one returned a new 24-character password once. Then the old password got 401 and the new one 200, the `admin-password` on the package page (read back through `packageGet`, compared by SHA-256, never printed) was the new one, and after a restart of `moav-admin` and a reinstall the new password still worked and no other was made. Without a password the endpoint is refused (401), and the settings endpoint without the `X-Moav-Admin` header (403).
+- **IP or host name.** `POST /api/settings {"bundle_host":"hostname"}`: a bundle fetched afterwards carried `d532e7dbec8132ca.dyndns.dappnode.io` in Reality, XHTTP, AmneziaWG and the wstunnel command (host strings only were read); switched back to `ip`, they carried `68.183.1.154`. An unknown value is a 400. All six protocols passed traffic from the hostname bundle and from the IP bundle (below).
+- **Reachability.** On the test node (public IP, no UPnP) all eight published ports report reachable (six TCP; the two UDP ports "not refused"), the Status page says UPnP is not available, and `reachability` was on the package page: "All 8 published ports are reachable from outside (2 UDP: nothing refused them, which is all a UDP probe can show). UPnP is not available." The failure path was exercised by dropping the admin container's connections to `68.183.1.154:2096` for a minute: the check reported 2096/tcp "not reachable: forward it on your router", the overview showed the banner, the package page's summary said "7 of 8 ... Not reachable: 2096/tcp. Forward them on your router", and after the rule was removed the next check and the package page were back to all reachable. The CGNAT note and the `NO_NAT_LOOPBACK` path were run offline, against an address in `100.64.0.0/10`, an address nothing answers on and the variable set.
+- **Traffic from a UI bundle.** With the bundle on the IP and again on the host name, Reality, Shadowsocks-2022, XHTTP, AmneziaWG and AmneziaWG over wstunnel each gave the node's address as the exit address (the direct address of this machine was different), and a hand-made Fake-TLS client with the bundle's Telegram secret got telemt's ServerHello with a server digest that is valid for that secret, where a wrong secret got one that is not. Snell has no client here and was not exercised. Egress isolation was not run again; nothing in this change touches those rules.
+- **Telemt without `NET_BIND_SERVICE`.** `docker inspect`: `CapAdd=[]`, `CapDrop=[ALL]`, uid 2000; `/proc/1/status`: all five capability sets are `0`, `NoNewPrivs: 1`; 993 listens on `0.0.0.0` and the Fake-TLS handshake above is answered. The capability is dropped.
+- **`amneziawg-go` restarted under MoaV's monitor.** A third user was made (`syncconf`, no restart: three peers on the interface), then `pkill amneziawg-go` in `moav-awg`. MoaV's monitor recreated `awg0` after about 40 seconds with the peer list it read at its start (two peers); within the 5 second poll the watcher logged "the peers on the running interface were not the config's (the interface was recreated); applied the config" and `awg show` listed three again. No container restart.
+- **Last seen survives a restart of `moav-admin`.** After traffic as a user on Reality only, `state/admin/lastseen.json` held that user's name and the exporter's active time; after `docker restart` the list showed "in the last 5 min" for them and "6 min ago" for `user01`, where phase 2 showed "earlier" for both. The file holds no address (searched for a dotted quad: none).
+- **No secret anywhere.** 31 values (every user's credentials including a revoked user's, the server's Reality, Shadowsocks, Snell, wstunnel and AmneziaWG keys, and the admin password) were searched in the log, `docker inspect` output and process command lines of all seven containers, the four exporters' metrics, the pages and the API, the package's record in DAPPMANAGER (without its `admin-password` key) and Prometheus' series for the package: no hit. A bundle page shows its own user's credentials and the server values every bundle carries, by design.
+- `python3 -I moav/scripts/validate.py` passes; compose is 4.5 KB; shellcheck is clean at warning level.
+
+Not covered: UPnP on a real router, a node behind CGNAT (the warning was run against made-up addresses and a blocked port), a session in a real browser (the pages were fetched, and the page script was run against a stub of the DOM to check the requests it makes), a phone client, Snell, the Telegram app itself.
+
 ## To check on the test node
 
 - [x] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
 - [ ] The disclaimer is shown as must-accept. The development install does not show it.
 - [x] 4443 and 80 bind as uid 2000 with no capability (443 was checked the same way).
 - [ ] What the owner sees when another package already holds a port this one publishes. Reality is on 4443 so as not to meet the HTTPS package on 443; the failure itself was not exercised.
-- [ ] UPnP forwards 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp and 51821/udp. The test node has a public IP and no UPnP; all of them are reachable from outside.
+- [ ] UPnP forwards 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp and 51821/udp. The test node has a public IP and no UPnP; the Status page reports all eight ports reachable from outside (the two UDP ones as "not refused"). A real router, with and without UPnP, and a CGNAT line, are not covered.
 - [x] Egress isolation over TCP against `my.dappnode`, other packages and both DappNode networks.
 - [ ] Egress isolation over UDP on sing-box, and against a LAN and a router. The test node has neither. Over UDP through AmneziaWG it holds against DappNode's resolver.
 - [x] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive a reinstall.

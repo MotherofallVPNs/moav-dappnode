@@ -15,7 +15,10 @@
 #   5. pins the listen port to the one the package publishes
 #   6. stops MoaV's entrypoint at once on `docker stop`
 #   7. applies a changed peer list to the running interface with `awg syncconf`,
-#      without dropping a tunnel (docs/DESIGN-control-plane.md, 3.3)
+#      without dropping a tunnel (docs/DESIGN-control-plane.md, 3.3), and
+#      applies it again if the interface was recreated under MoaV's monitor
+#   8. publishes, for the admin status page, whether ip_forward is 1 and why
+#      this service last stopped itself
 set -eu
 
 # What the control plane renders, on the read-only `configs` volume.
@@ -32,6 +35,12 @@ LISTEN_PORT=51821
 PUBLISH_DIR=/var/lib/moav-awg
 STATE_FILE="$PUBLISH_DIR/awg-show.txt"
 NAMES_FILE="$PUBLISH_DIR/awg0.conf"
+# For the status page. `ip-forward` is this container's net.ipv4.ip_forward (it
+# is per network namespace, so the admin service cannot read it for us), and
+# `restart-reason` is "<epoch> <reason>" of the last time this service stopped
+# itself. Fixed text: no key, no name. The exporter reads neither.
+IP_FORWARD_FILE="$PUBLISH_DIR/ip-forward"
+RESTART_FILE="$PUBLISH_DIR/restart-reason"
 POLL_SECONDS=10
 PUBLISH_SECONDS=5
 # The control plane writes this last, after every config it installs, and it
@@ -40,6 +49,11 @@ GENERATION_FILE=/configs/.generation
 WATCH_SECONDS=5
 
 log() { echo "[moav-awg] $*"; }
+
+# A failed write is ignored; it must not stop the stop.
+note_restart() {
+    { printf '%s %s\n' "$(date +%s)" "$1" > "$RESTART_FILE.tmp" && mv -f "$RESTART_FILE.tmp" "$RESTART_FILE"; } 2>/dev/null || true
+}
 
 # Egress isolation is not a setting on DappNode (docs/DECISIONS.md, section 4).
 # MoaV's library turns it off only on an explicit EGRESS_ISOLATION=off, so the
@@ -75,6 +89,9 @@ publish_state() {
         echo "# ${INTERFACE} is not up" > "$STATE_FILE.tmp"
     fi
     mv -f "$STATE_FILE.tmp" "$STATE_FILE"
+    if cat /proc/sys/net/ipv4/ip_forward > "$IP_FORWARD_FILE.tmp" 2>/dev/null; then
+        mv -f "$IP_FORWARD_FILE.tmp" "$IP_FORWARD_FILE"
+    fi
 }
 
 # MoaV's exporter takes the peer names from the config: the `# <name>` line
@@ -99,7 +116,7 @@ publish_names() {
 # The exporter must not read the previous run's numbers. If the volume cannot
 # be written it would report those, or nothing, for good: do not start. The
 # names are left as they are until the config has been read again.
-rm -f "$STATE_FILE.tmp" "$NAMES_FILE.tmp"
+rm -f "$STATE_FILE.tmp" "$NAMES_FILE.tmp" "$IP_FORWARD_FILE.tmp" "$RESTART_FILE.tmp"
 publish_state
 
 # Runs for as long as the container does, idle or not, so that the exporter
@@ -199,6 +216,35 @@ interface_part() {
     ' "$1"
 }
 
+# MoaV's monitor recreates the interface if amneziawg-go dies, and loads the
+# peer list it read at its own start: peers added since are missing until this
+# puts them back. The check is the public keys on the interface against those in
+# the pinned config, which this loop keeps current, so it never undoes a change
+# of its own. An interface that is not there, or does not answer, is left to
+# MoaV's monitor and looked at again.
+peers_in_config() {
+    awk 'tolower($0) ~ /^[[:space:]]*publickey[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print }' "$1" | sort
+}
+REPIN_FAILED=""
+repin_peers() {
+    [ -s "$PINNED_CONFIG" ] || return 0
+    # Only once MoaV's entrypoint (or its monitor) has brought the interface up.
+    ip link show "$INTERFACE" 2>/dev/null | grep -Eq '[<,]UP[,>]' || return 0
+    have="$(awg show "$INTERFACE" peers 2>/dev/null)" || return 0
+    have="$(printf '%s\n' "$have" | sed '/^$/d' | sort)"
+    want="$(peers_in_config "$PINNED_CONFIG")"
+    [ "$have" != "$want" ] || { REPIN_FAILED=""; return 0; }
+    stripped="$PINNED_CONFIG.stripped"
+    if (umask 077; strip_config "$PINNED_CONFIG" > "$stripped") && awg syncconf "$INTERFACE" "$stripped"; then
+        log "the peers on the running interface were not the config's (the interface was recreated); applied the config"
+        REPIN_FAILED=""
+    elif [ -z "$REPIN_FAILED" ]; then
+        REPIN_FAILED=1
+        log "the peers on the running interface are not the config's, and applying it failed; trying again"
+    fi
+    rm -f "$stripped"
+}
+
 # A peer added or removed in the config reaches the running interface here,
 # and no tunnel drops: `awg syncconf` makes the interface's peers match the
 # file's and leaves the rest alone. A change to anything else in the interface
@@ -207,11 +253,13 @@ interface_part() {
 watch_generation() {
     while true; do
         sleep "$WATCH_SECONDS"
+        repin_peers
         now="$(cat "$GENERATION_FILE" 2>/dev/null || true)"
         [ -n "$now" ] && [ "$now" != "$START_GENERATION" ] || continue
         START_GENERATION="$now"
         if [ ! -s "$SOURCE_CONFIG" ]; then
             log "the config was removed; stopping so that Docker starts this service again, idle"
+            note_restart "the config was removed (the protocol was switched off)"
             kill -TERM 1
             return 0
         fi
@@ -219,12 +267,14 @@ watch_generation() {
         if ! pin_config "$candidate"; then
             rm -f "$candidate"
             log "could not read ${SOURCE_CONFIG}; stopping so that Docker starts this service again"
+            note_restart "the config could not be read"
             kill -TERM 1
             return 0
         fi
         if [ "$(interface_part "$candidate")" != "$(interface_part "$PINNED_CONFIG")" ]; then
             rm -f "$candidate"
             log "the interface section changed, which a running interface cannot take; stopping so that Docker starts this service again"
+            note_restart "the interface section of the config changed"
             kill -TERM 1
             return 0
         fi
@@ -236,6 +286,7 @@ watch_generation() {
         else
             rm -f "$candidate"
             log "awg syncconf failed; stopping so that Docker starts this service again"
+            note_restart "awg syncconf failed"
             rm -f "$stripped"
             kill -TERM 1
             return 0
@@ -277,4 +328,5 @@ trap - TERM INT
 publish_state || true
 log "MoaV's entrypoint exited with status ${STATUS}; stopping so that it is restarted"
 [ "$STATUS" != 0 ] || STATUS=1
+note_restart "MoaV's entrypoint exited with status ${STATUS}"
 exit "$STATUS"

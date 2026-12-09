@@ -83,9 +83,9 @@ COPY --chmod=755 dappnode-entrypoint.sh /dappnode-entrypoint.sh
 # the moav-admin service.
 RUN grep -q '^CONFIG_FILE="/etc/xray/config.json"$' /entrypoint.sh && \
     grep -q 'xray api statsquery -s 127.0.0.1:10085 ' /entrypoint.sh && \
-    mkdir -p /configs /var/lib/moav-metrics && \
+    mkdir -p /configs /var/lib/moav-metrics /var/lib/moav-status && \
     mkdir -m 700 /etc/xray && \
-    chown 2000:2000 /configs /var/lib/moav-metrics /etc/xray
+    chown 2000:2000 /configs /var/lib/moav-metrics /var/lib/moav-status /etc/xray
 
 # Not in the compose environment, so it is not offered as a setting. Xray
 # v26.11.9 already keeps MPTCP off on its listeners; MoaV sets this as well.
