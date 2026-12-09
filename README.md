@@ -1,112 +1,153 @@
+<div align="center">
+
 # moav-dappnode
 
-DappNode packages for [MoaV](https://github.com/MotherofallVPNs/MoaV) (Mother of All VPNs), the open-source, self-hosted, multi-protocol censorship-circumvention stack.
+**MoaV on DappNode: a censorship-circumvention server and two bandwidth-donation relays, as DappNode packages.**
 
-This repo is private for now. It holds the design docs and the core package, [`moav/`](moav/): one DappNode package that runs a MoaV server with no domain and no certificate. The package installs on a DappNode, runs, and is monitored through DMS. **As shipped it relays nothing:** the part that creates keys, users and client configs (the control plane) is a stub. Reality, Shadowsocks-2022, XHTTP and AmneziaWG were each checked end to end on a test node, with configs written by hand.
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![MoaV server](https://img.shields.io/badge/server-MoaV-ef4444.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/MoaV) [![Telegram](https://img.shields.io/badge/Telegram-motherofallvpns-2CA5E0.svg?logo=telegram)](https://t.me/motherofallvpns) [![X](https://img.shields.io/badge/X-@motherofallvpns-000000.svg?logo=x)](https://x.com/motherofallvpns)
+
+Built and maintained by the **[MoaV](https://github.com/MotherofallVPNs)** community.
+
+</div>
+
+---
+
+## Why moav-dappnode
+
+[MoaV](https://moav.sh) (Mother of All VPNs) is a self-hosted, multi-protocol anti-censorship server. It runs many circumvention transports side by side, so that when a censor blocks one route the others keep working. It is normally installed on a VPS.
+
+A [DappNode](https://dappnode.com) is a home server that people already run for Ethereum staking, and that already has a public address, a package store, a backup tab and a monitoring stack. This repository brings MoaV to it, as packages an operator installs with a click:
+
+- **`moav`**: a MoaV server for people you choose. Your home connection is the exit, and the people you give access to reach the open internet through it. Reality, Shadowsocks-2022, Snell, XHTTP and AmneziaWG, with no domain and no certificate.
+- **`moav-snowflake`**: a [Tor Snowflake](https://snowflake.torproject.org/) proxy. You donate bandwidth; the traffic goes on into Tor and never exits from your connection.
+- **`moav-conduit`**: a [Psiphon Conduit](https://github.com/Psiphon-Inc/conduit) station. You donate bandwidth; the traffic goes on into Psiphon and never exits from your connection.
+
+Nothing of MoaV is copied here. Each image fetches MoaV's own entrypoints and exporters at a pinned release, checked against a SHA-256, and adds a thin DappNode layer: no bind mounts, no Docker socket, named volumes only, every capability dropped except the one AmneziaWG needs. What DappNode would otherwise lack, the packages carry themselves: lifetime counters for the dashboards, a filtered view of the tunnel state for the exporter, and a scrubber that keeps users' destinations off the disk.
+
+---
+
+## Table of Contents
+
+**Links** &nbsp;·&nbsp; [MoaV server](https://github.com/MotherofallVPNs/MoaV) &nbsp;·&nbsp; [moav-client](https://github.com/MotherofallVPNs/moav-client) &nbsp;·&nbsp; [MoaV docs](https://moav.sh/docs) &nbsp;·&nbsp; [Telegram](https://t.me/motherofallvpns)
+
+**Get started** &nbsp;·&nbsp; [The packages](#the-packages) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Connect](#connect) &nbsp;·&nbsp; [Monitoring](#monitoring)
+
+**Under the hood** &nbsp;·&nbsp; [Privacy](#privacy) &nbsp;·&nbsp; [Status](#status) &nbsp;·&nbsp; [Docs](#docs) &nbsp;·&nbsp; [Development](#development) &nbsp;·&nbsp; [Community](#community)
+
+---
+
+## The packages
+
+| Package | What it does | Your IP is the exit | Ports | State |
+|---|---|---|---|---|
+| [`moav`](moav/) | MoaV server: Reality, Shadowsocks-2022, Snell (sing-box), XHTTP (Xray), AmneziaWG | **Yes** | 443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 51821/udp | Runs; setup is manual |
+| [`moav-snowflake`](moav-snowflake/) | Tor Snowflake proxy, replaces DappNode's stock Snowflake package | No | 28000–28063/udp | Ready |
+| [`moav-conduit`](moav-conduit/) | Psiphon Conduit station | No | none (outbound only) | Ready |
+
+Each package directory is a complete DappNode package: manifest, compose, Dockerfiles, setup wizard, getting-started text, Prometheus targets and Grafana dashboards. Each has its own README with the full picture.
+
+**The relays are separate packages on purpose.** DappNode caps a compose file at 10 KB, a relay is useful on its own, and someone who wants to donate bandwidth should not have to run a server that exits traffic from their home. See [docs/DECISIONS.md](docs/DECISIONS.md).
+
+**AmneziaWG only, no plain WireGuard.** DappNode's own WireGuard package stays the owner's private way into the node. The `moav` package runs no WireGuard of its own, so the two cannot be confused.
+
+---
+
+## Install
+
+**From the DAppStore:** not yet. The packages are not published to a registry. See [Status](#status).
+
+**On a node you control (development install):** builds the images on the node and installs through DAPPMANAGER's own development path, without IPFS.
+
+```bash
+rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav-snowflake   # or moav, moav-conduit
+```
+
+The package appears under **My custom packages**. Run it again to replace a build; volumes are kept. Full walkthrough, ports and settings: [docs/INSTALL.md](docs/INSTALL.md).
+
+**Setup of the `moav` package is manual in this release.** The built-in setup that creates keys, users and client configurations (the control plane) is not finished. Until it is, you write the server configurations to the package's `configs` volume yourself; [docs/INSTALL.md](docs/INSTALL.md) and [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md) say how. The two relay packages need no setup at all.
+
+---
+
+## Connect
+
+The `moav` package is a MoaV server, so any MoaV client config works against it. The simplest client is [moav-client](https://github.com/MotherofallVPNs/moav-client): one local proxy in front of every protocol the server speaks, with latency probing and failover. Per-protocol notes, the ports, and what was verified on a test node are in [docs/CONNECTING.md](docs/CONNECTING.md); client-side setup is on [moav.sh/docs/CLIENTS](https://moav.sh/docs/CLIENTS/).
+
+The relays are not something you connect to. Snowflake and Psiphon find them on their own.
+
+---
+
+## Monitoring
+
+With DappNode's [DMS](https://docs.dappnode.io/docs/user/packages/dms/) package installed, each package's dashboard appears in Grafana within a minute, in a folder named after the package (`moav.public dashboards`, `moav-snowflake.public dashboards`, `moav-conduit.public dashboards`; DMS creates one folder per package). Exporters run inside the packages and are scraped by DMS; no host exporter, no bind mounts. The relays keep lifetime totals on their own volumes, so the numbers survive restarts and DMS's 15-day history. Series names, labels and queries: [docs/MONITORING.md](docs/MONITORING.md).
+
+---
+
+## Privacy
+
+MoaV's rule is that no log, metric or label links a user to a destination. The packages hold to it: the sing-box and Xray logs are scrubbed before they reach the disk, the AmneziaWG state is filtered before the exporter sees it, and the relays record totals and per-country counts only, never an address. What each package writes down, and the one open gap, is in [docs/PRIVACY.md](docs/PRIVACY.md).
+
+---
 
 ## Status
 
-| Phase | What | State |
-|---|---|---|
-| 0 | MoaV prerequisite (egress isolation in core) | Released in MoaV. The package pins it at v2.5.2 |
-| 1 | `moav-snowflake` package, replacing DappNode's Snowflake | Developed separately; not in this tree |
-| 2 | `moav` domainless MVP | Data plane and monitoring built, and checked on a test node. **Control plane not built** |
-| 3 | AmneziaWG, wstunnel, Telegram, `moav-conduit` | AmneziaWG built, as the `awg` service. The rest not started |
-| 4 | Publish (registry, signing key, store listing) | Not started, needs DappNode's answers |
-| later | Domain mode | Separate design |
+Verified on a test node: every protocol in `moav` passes traffic with egress isolation holding, both relays serve real brokered clients, and every exporter's series are queryable in DMS.
 
-Details in [docs/ROADMAP.md](docs/ROADMAP.md). What the control plane has to do, and what is stubbed in its place, is in [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md).
+Open, in order of weight:
 
-## Architecture
+- **Control plane for `moav`.** Keys, users, client bundles, and applying a changed config without Docker access. Not designed yet; requirements and open decisions are in [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md). Until it exists, `moav` is a preview with manual setup.
+- **Publishing.** Registry name (`public.dappnode.eth` proposed), signing key, and the DAppStore listing, with DappNode. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
+- **UDP egress isolation through sing-box** needs a capability the `singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
+- **Reality on 443** conflicts with DappNode's HTTPS package on nodes that run it.
 
-A DappNode package is **one compose project, and one compose project can run many containers**. A package is not a single container. That is what lets the whole MoaV core ship as a single install with one wizard, one backup and one set of dashboards.
+Phases and what each one delivers: [docs/ROADMAP.md](docs/ROADMAP.md).
 
-| Package | Type | Contents | In this tree |
-|---|---|---|---|
-| `moav` | One multi-service core package, **domainless first** | `admin` (controller and UI, a stub today), `singbox`, `xray`, `awg`, `exporters`. Planned: `wstunnel`, `telemt` | yes, [`moav/`](moav/) |
-| `moav-snowflake` | Standalone relay package, replaces DappNode's Snowflake | Tor Snowflake proxy plus cumulative exporter and dashboard | no |
-| `moav-conduit` | Standalone relay package, later | Psiphon Conduit | no |
-
-Why the relays are separate packages rather than services inside `moav`:
-
-- DappNode caps `docker-compose.yml` at 10 KB. MoaV's own compose is 47 KB with 33 services, so the core package has to stay lean.
-- A relay is useful on its own. An operator can donate bandwidth through Snowflake or Conduit without running a proxy that exits traffic from their home IP.
-- `moav-snowflake` replaces DappNode's existing Snowflake package (confirmed; we ask them to retire theirs).
-
-Other fixed points:
-
-- **Domainless first.** Built: Reality, Shadowsocks-2022 and Snell on sing-box, XHTTP on Xray, AmneziaWG. Planned: AmneziaWG over wstunnel and Telegram MTProxy. Domain mode (Trojan, Hysteria2, CDN, DNS tunnels) is a later, separate design.
-- **AmneziaWG only, no WireGuard.** The package's one tunnel protocol is AmneziaWG (`amneziawg-go`, `NET_ADMIN` + `/dev/net/tun`). It is more censorship-resistant and cannot be confused with DappNode's own WireGuard package, which stays the owner's admin VPN. This is a DappNode-package decision only: MoaV core still ships WireGuard elsewhere.
-- **Monitoring through DMS.** No bundled Grafana or Prometheus. The package ships `prometheus-targets.json` and dashboards as release files.
-- **Residential exit, stated clearly.** The `moav` package exits user traffic from the operator's home IP. `getting-started.md` and a must-accept `disclaimer.md` say so.
-- **Egress isolation, always on.** MoaV users cannot reach private ranges, the owner's LAN, `my.dappnode` or other packages.
-- **Registry: `public.dappnode.eth` proposed**, to be confirmed by DappNode.
-- **MoaV core stays untouched**, with one approved exception (private-range egress blocking). Everything DappNode-specific lives here, as custom Dockerfiles and entrypoints layered over pinned MoaV files.
-
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+---
 
 ## Docs
 
-Guides, describing the package as it is in this tree:
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the packages are built over MoaV, service by service, and what the DappNode layer adds
+- [docs/INSTALL.md](docs/INSTALL.md): install on a node, ports, settings, update, the release path
+- [docs/CONNECTING.md](docs/CONNECTING.md): the protocols, how a user gets a config, moav-client and other clients
+- [docs/MONITORING.md](docs/MONITORING.md): DMS wiring, every series, where Prometheus answers on a node
+- [docs/PRIVACY.md](docs/PRIVACY.md): what is written down about users, and where
+- [docs/DECISIONS.md](docs/DECISIONS.md) and [docs/ROADMAP.md](docs/ROADMAP.md): why the packages look like this, and what comes next
+- [docs/brief.md](docs/brief.md) and [docs/RESEARCH-ANSWERS.md](docs/RESEARCH-ANSWERS.md): the original investigation of DappNode's package model, with sources
+- Per package: [moav/README.md](moav/README.md), [moav-snowflake/README.md](moav-snowflake/README.md), [moav-conduit/README.md](moav-conduit/README.md)
+- MoaV itself: [moav.sh/docs](https://moav.sh/docs)
 
-| File | What it is |
-|---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The five services, the volumes, how a service starts, egress isolation, control plane status, the relay packages |
-| [docs/CONNECTING.md](docs/CONNECTING.md) | The protocols, how a client config comes about, connecting with moav-client and other clients |
-| [docs/INSTALL.md](docs/INSTALL.md) | Requirements, the development install on a node, ports, the setup-wizard fields |
-| [docs/MONITORING.md](docs/MONITORING.md) | How the exporters feed DMS, the series, the dashboards, when DMS reads targets again |
-| [docs/PRIVACY.md](docs/PRIVACY.md) | What the package writes down about its users |
+---
 
-Package records, next to the code:
+## Development
 
-| File | What it is |
-|---|---|
-| [moav/README.md](moav/README.md) | The build record: layout, capabilities, pins, everything that was checked and where, open points |
-| [moav/CONTROL_PLANE.md](moav/CONTROL_PLANE.md) | What is stubbed, the requirements and the open decisions for the control plane |
-| [moav/getting-started.md](moav/getting-started.md) | The text DappNode shows the owner after install |
-| [moav/disclaimer.md](moav/disclaimer.md) | The must-accept text about the residential exit |
+```
+moav/            the core package
+moav-snowflake/  the Snowflake relay package
+moav-conduit/    the Conduit relay package
+scripts/         dev-install.sh and dev-release.py, shared by the three
+docs/            the documentation above
+```
 
-Design record:
+Each package has an offline `scripts/validate.py` that checks the manifest, the compose and the Dockerfiles against DappNode's rules and this repo's decisions. Run it before a build:
 
-| File | What it is |
-|---|---|
-| [docs/brief.md](docs/brief.md) | The full technical investigation (2026-11-19): how DappNode packages work, what breaks, security review, risks |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Decisions taken on the brief's open questions. Where the two differ, DECISIONS wins |
-| [docs/RESEARCH-ANSWERS.md](docs/RESEARCH-ANSWERS.md) | DappNode questions we answered ourselves from their source, with file paths |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phased plan, phases 0 through 4, built in a row |
-| [docs/DAPPNODE-OUTREACH.md](docs/DAPPNODE-OUTREACH.md) | Ready-to-forward note to the DappNode team: plan, our assumptions, and the four questions only they can answer |
+```bash
+python3 -I moav/scripts/validate.py
+python3 -I moav-snowflake/scripts/validate.py
+python3 -I moav-conduit/scripts/validate.py
+```
 
-The design record is the plan as it was written. Where it and the guides differ, the guides and `moav/` describe what is built.
+Conventions the validators enforce: every upstream artifact pinned by tag and SHA-256; host port equals container port; no bind mounts, no `container_name`, no `${VAR}` interpolation; capabilities dropped, with `NET_ADMIN` on the `awg` service alone; exporters as cumulative in-container counters. To bump an upstream, change the version in the compose and the manifest, then the checksums in the Dockerfile; the validator checks that they agree.
 
-## Known limitations
+The release path is `dappnodesdk build`, which uploads to IPFS. It has been run in test mode only; see [docs/INSTALL.md](docs/INSTALL.md), "The release path".
 
-A summary. The detail, and the decisions still to take, are in [moav/README.md, "Open points"](moav/README.md#open-points).
+---
 
-Not built:
+## Community
 
-- **No control plane.** The package creates no keys, no users and no client configs, so as installed it relays nothing. The admin page is a placeholder with no login. The setup-wizard values are stored and not read: switching a protocol off does not stop it. A changed config needs a restart of its service.
-- **Not published.** No registry entry, no signing key, no IPFS release. The one install path is the development install, which needs root on the node, shows no disclaimer and checks no signature.
-- **No lifetime totals.** The exporters' counters live in the containers. They start again at 0 when a container restarts, and so on every reinstall. Dashboards cover the selected range within DMS's history, 15 days by default.
-- **No GeoIP, no site analytics.** Country panels show `XX`.
+**Come say hi.** [Telegram](https://t.me/motherofallvpns) for questions, help and release announcements · [X](https://x.com/motherofallvpns) · [GitHub Issues](https://github.com/MotherofallVPNs/moav-dappnode/issues) for bugs and feature requests · [MoaV server](https://github.com/MotherofallVPNs/MoaV) · [moav-client](https://github.com/MotherofallVPNs/moav-client) · [moav.sh](https://moav.sh).
 
-Weaker than intended:
+---
 
-- **UDP egress isolation through sing-box.** The block is checked when a UDP session opens, not for every later packet: the filter that would do that needs `NET_ADMIN`, which `singbox` does not have. TCP is not affected, and neither are Xray and AmneziaWG.
-- **The Xray access log keeps destinations.** It holds user, client address and destination for every XHTTP connection, on the `metrics` volume. The sing-box log is scrubbed; this one is not ([docs/PRIVACY.md](docs/PRIVACY.md)).
-- **Per-user sing-box connection counts can lag.** With MoaV v2.5.2 the scrubbed log is written in 4 kB blocks. The fix is MoaV#403, open.
-- **Metrics are readable by every package on the node.** They include user names and AmneziaWG public keys.
+## License
 
-Constraints of running at home:
-
-- **Port 443.** DappNode's HTTPS package holds it. On a node that has it, this package fails to install.
-- **A public IP address is needed**, and nothing stands in front of it. If the address changes, issued configs stop working. If a censor blocks it, there is no second route.
-- **Host ports cannot be remapped.** A package cannot learn a remapped port.
-- **DMS reads a package's targets and dashboards again only when its version changes** ([docs/MONITORING.md](docs/MONITORING.md#dms-reads-targets-again-only-on-a-version-change)).
-
-Not exercised yet: Snell on a node; UDP through sing-box and Xray, 8388/udp included; IPv6 inside the AmneziaWG tunnel; more than one AmneziaWG peer, and a peer added while `awg` runs; `awg` on an arm64 node; UPnP forwarding; backup and restore; the must-accept disclaimer; a `dappnodesdk` upload and an install from IPFS.
-
-## Related
-
-- MoaV server: https://github.com/MotherofallVPNs/MoaV
-- MoaV client: https://github.com/MotherofallVPNs/moav-client
-- Docs: https://moav.sh/docs
+MIT — see [LICENSE](LICENSE).

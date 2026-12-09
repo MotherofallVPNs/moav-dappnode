@@ -38,12 +38,10 @@ moav/
 │   └── entrypoint.sh                  runs the Xray and AmneziaWG exporters
 └── scripts/
     ├── validate.py                    offline checks
-    ├── gen-dms-dashboards.py          derives the dashboards from MoaV's
-    ├── dev-install.sh                 builds and installs on a node, without IPFS
-    └── dev-release.py                 the install request, with the release files folded in
+    └── gen-dms-dashboards.py          derives the dashboards from MoaV's
 ```
 
-The release files sit in the package root because DappNode only looks there.
+The release files sit in the package root because DappNode only looks there. The install tooling (`dev-install.sh`, `dev-release.py`) is shared by the three packages and lives in the repo's top-level [`scripts/`](../scripts/).
 
 ## Services
 
@@ -169,11 +167,11 @@ To run the data plane without the control plane, write a sing-box, an Xray and a
 
 ## Install on a node
 
-Without IPFS and without publishing anything, through DAPPMANAGER's development install (`packageInstallDev`, present in 0.2.128). Copy the package to the node and run the script there as root:
+Without IPFS and without publishing anything, through DAPPMANAGER's development install (`packageInstallDev`, present in 0.2.128). Copy the repo to the node and run the shared script there as root, naming this package:
 
 ```bash
-rsync -a --delete moav/ root@<node>:/root/moav-build/
-ssh root@<node> /root/moav-build/scripts/dev-install.sh
+rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav
 ```
 
 What it does, and what was learned getting there:
@@ -303,7 +301,7 @@ Marked `TODO(Shayan)` because they need a decision, not more code.
 
 - **TODO(Shayan): the control plane.** Everything in [CONTROL_PLANE.md](CONTROL_PLANE.md), starting with reuse or rewrite. Nothing else in this package can be finished before it.
 - **TODO(Shayan): UDP egress isolation against the capability ceiling.** sing-box routes a UDP session on its first packet; later packets can name any destination. MoaV closes that with an `iptables` filter in the container, which needs `NET_ADMIN`. The roadmap allows nothing beyond `NET_BIND_SERVICE` in this phase, so the filter is not installed, and MoaV's entrypoint logs a warning and carries on. DECISIONS, section 4, says the package does not ship without egress isolation. The choices are `NET_ADMIN` on `singbox`, no UDP in Phase 2 (drop 8388/udp), or accepting the gap. Xray checks every packet and is not affected.
-- **TODO(Shayan): the Xray access log.** It holds user, client address and destination for every XHTTP connection, on the `metrics` volume (see the observations above). `getting-started.md` tells the owner that the metrics do not include the sites users visit; that is true of the metrics and not of this file. The choices are a scrubber in MoaV's Xray entrypoint, as for sing-box (a core change); the same step in this package's entrypoint, which would then differ from MoaV; or accepting it and saying so to the owner. Xray's `log.maskAddress` hides the client address only.
+- **The Xray access log: decided, waiting on a MoaV release.** At MoaV v2.5.2, the release this package pins, the log holds user, client address and destination for every XHTTP connection, on the `metrics` volume (see the observations above). The decision was a scrubber in MoaV's Xray entrypoint, as for sing-box, and it is done: [MotherofallVPNs/MoaV#404](https://github.com/MotherofallVPNs/MoaV/pull/404) counts each line per user, country and site inside the Xray container and scrubs it before it is written. This package takes it when `MOAV_VERSION` moves to a release that contains it; that bump also adds Python and the GeoIP mount to the `xray` image and drops the exporter's read of the log. Until then [docs/PRIVACY.md](../docs/PRIVACY.md) describes the gap.
 - **TODO(Shayan): Reality on 443.** The brief's default, kept here. DappNode's HTTPS package holds 443, and on a node that has it this package's install fails and rolls back. Still open as Q7 in DECISIONS.
 - **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
 - **TODO(Shayan): GeoIP.** MoaV downloads a country database with a separate updater container. The brief says to fold that into the entrypoints. Not done: it is an unpinned download at start. Country panels show `XX` until it is decided.

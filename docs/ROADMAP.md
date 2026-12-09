@@ -67,7 +67,7 @@ Build rules: full aliases for every internal call, host port equal to container 
 - Store listing, and DappNode retiring or redirecting their Snowflake package.
 - Docs page on moav.sh.
 
-Needs DappNode's answers to the four questions in [DAPPNODE-OUTREACH.md](DAPPNODE-OUTREACH.md).
+Needs DappNode's answers to the four questions in [internal/DAPPNODE-OUTREACH.md](internal/DAPPNODE-OUTREACH.md).
 
 ## Later: domain mode (separate design)
 

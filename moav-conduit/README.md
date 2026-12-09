@@ -25,11 +25,11 @@ moav-conduit/
 │   ├── main.py                        the cumulative exporter
 │   └── test_main.py                   stdlib unit tests
 └── scripts/
-    ├── dev-install.sh                 build and install on a node, no IPFS
-    ├── dev-release.py                 builds the install request for it
     ├── validate.py                    offline checks
     └── gen-dms-dashboard.py           derives the dashboard from MoaV's
 ```
+
+The install tooling (`dev-install.sh`, `dev-release.py`) is shared by the three packages and lives in the repo's top-level [`scripts/`](../scripts/).
 
 The release files sit in the package root because DappNode only looks there (see the `moav-snowflake` README).
 
@@ -100,14 +100,14 @@ docker compose up -d
 
 Running it joins the real Psiphon network: the station registers with Psiphon's broker and may relay traffic for real people.
 
-Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on a node with the same script as the other packages:
+Do not run `dappnodesdk build` in the dev loop; it uploads to IPFS. Install on a node with the shared script, naming this package:
 
 ```bash
-rsync -a --delete moav-conduit/ root@<node>:/root/moav-conduit-build/
-ssh root@<node> /root/moav-conduit-build/scripts/dev-install.sh
+rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
+ssh root@<node> /root/moav-dappnode/scripts/dev-install.sh moav-conduit
 ```
 
-The request is about 60 kB and goes to `/rpc`; the `/mcp` fallback is kept for a larger one. `dev-release.py` allows a missing `disclaimer.md`: this package does not exit traffic from the operator's connection.
+The request is about 60 kB and goes to `/rpc`; the `/mcp` fallback is kept for a larger one. This package has no `disclaimer.md` (it does not exit traffic from the operator's connection), and `dev-release.py` allows that.
 
 ## Checked
 
