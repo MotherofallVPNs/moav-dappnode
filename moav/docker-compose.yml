@@ -6,7 +6,7 @@ services:
   admin:
     build:
       context: admin
-    image: admin.moav.public.dappnode.eth:0.1.1
+    image: admin.moav.public.dappnode.eth:0.1.2
     restart: unless-stopped
     environment:
       ENABLE_REALITY: "true"
@@ -33,7 +33,7 @@ services:
       args:
         SINGBOX_VERSION: v1.14.6
         MOAV_VERSION: v2.5.2
-    image: singbox.moav.public.dappnode.eth:0.1.1
+    image: singbox.moav.public.dappnode.eth:0.1.2
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -58,7 +58,7 @@ services:
       args:
         XRAY_VERSION: v26.11.9
         MOAV_VERSION: v2.5.2
-    image: xray.moav.public.dappnode.eth:0.1.1
+    image: xray.moav.public.dappnode.eth:0.1.2
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -79,7 +79,7 @@ services:
       context: exporters
       args:
         MOAV_VERSION: v2.5.2
-    image: exporters.moav.public.dappnode.eth:0.1.1
+    image: exporters.moav.public.dappnode.eth:0.1.2
     restart: unless-stopped
     volumes:
       - metrics:/var/lib/moav-metrics:ro

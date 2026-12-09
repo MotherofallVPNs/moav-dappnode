@@ -16,10 +16,10 @@ Search for `STUB(control-plane)` and `TODO(control-plane)`.
 |---|---|---|
 | `admin/` (whole service) | Serves a static placeholder page on port 80 | Everything in "Requirements" below |
 | `singbox/dappnode-entrypoint.sh` | Idles until `/configs/sing-box/config.json` exists, then starts MoaV's entrypoint once. Runs the sing-box exporter throughout | Reload on a changed config, protocol toggles |
-| `xray/dappnode-entrypoint.sh` | Idles until `/configs/xray/config.json` exists, then starts MoaV's entrypoint once | Reload on a changed config, protocol toggles |
+| `xray/dappnode-entrypoint.sh` | Idles until `/configs/xray/config.json` exists, then starts MoaV's entrypoint once, on a copy with the stats API pinned | Reload on a changed config, protocol toggles |
 | `setup-wizard.json` | Six values stored as environment on `admin` | Nothing reads them |
 
-With the stub in place no config is ever written, so `singbox` and `xray` idle and the package relays nothing. On the test node Reality and Shadowsocks-2022 were brought up by writing `sing-box/config.json` to the `configs` volume by hand, as described in the next section; the keys, the user and the client configs were made outside the package.
+With the stub in place no config is ever written, so `singbox` and `xray` idle and the package relays nothing. On the test node Reality and Shadowsocks-2022 were brought up by writing `sing-box/config.json` to the `configs` volume by hand, and XHTTP by writing `xray/config.json`, as described in the next section; the keys, the user and the client configs were made outside the package.
 
 ## What the scaffold already fixes
 
@@ -30,9 +30,10 @@ This is what the three built services consume today. It follows MoaV's own layou
 - **A config must appear complete.** The gate starts the service as soon as a non-empty file exists. Write to a temporary name and rename.
 - **Egress isolation is not the control plane's job.** The entrypoints add the block list to the runtime copy at every start and pin it on. A rendered config needs no egress rules and cannot remove them.
 - **Neither is the Clash API.** `singbox` sets `experimental.clash_api` in the runtime copy at every start: `127.0.0.1:9090`, with a secret made for that run. A rendered config needs no `clash_api`, and one it carries is overwritten. There is no Clash API secret to generate, store or hand over, and nothing outside the `singbox` container can reach the API, the `admin` service included.
+- **Nor is Xray's stats API.** `xray` sets `api`, `stats`, the counter switches in `policy` and the `api-in` inbound in the runtime copy at every start: `StatsService` alone, on `127.0.0.1:10085`, with `api-in` as the only route to it. A rendered config needs none of them, and what it carries is overwritten; an inbound of its own tagged `api-in`, and any rule that leads to the API, are dropped. Nothing outside the `xray` container can reach the API, the `admin` service included, so users cannot be added through it: a new user means a new config.
 - **What MoaV's unmodified entrypoints and exporters expect of a config:**
   - sing-box: no `log.output` (the entrypoint adds it and scrubs destinations), the cache file under `/var/log/sing-box/`, users with a `name`, inbounds on 443, 8388 and 8389.
-  - Xray: `log.access` at `/var/lib/moav-metrics/xray-access.log`, the stats API inbound `api-in` on `127.0.0.1:10085`, user emails of the form `<name>@moav`, the inbound on 2096.
+  - Xray: `log.access` at `/var/lib/moav-metrics/xray-access.log`, user emails of the form `<name>@moav`, users at policy level 0 (the default), the inbound on 2096.
 
 ## Requirements
 
@@ -46,7 +47,7 @@ What the control plane has to do, and who depends on it. Each one names the MoaV
 6. **Status without Docker.** The admin page learns service health by probing, not by listing containers.
 7. **Admin page** on port 80 of the main service (`http://moav.public.dappnode`), authenticated, never host-mapped. The password reaches the owner without passing through the wizard.
 8. **Public endpoint for bundles.** From DappNode's global environment, not from an external lookup. The manifest declares no `globalEnvs` yet.
-9. **Metrics inputs.** MoaV's sing-box exporter takes user names from the log and everything else from the Clash API. Both are wired inside the `singbox` container and ask nothing of the control plane (see "What the scaffold already fixes"). The Xray exporter needs what the Xray entry under that heading lists.
+9. **Metrics inputs.** MoaV's sing-box exporter takes user names from the log and everything else from the Clash API. Both are wired inside the `singbox` container and ask nothing of the control plane (see "What the scaffold already fixes"). Xray's counters are wired the same way inside `xray`. The Xray exporter's per-user connection counts come from the access log, so they need what the Xray entry under that heading lists; what else that log holds is an open point in ../README.md.
 
 ## Open decisions
 

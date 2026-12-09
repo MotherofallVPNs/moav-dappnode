@@ -43,6 +43,9 @@ INTERNAL_PORTS = {
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
+# Xray's stats API, the same rule. MoaV's Xray entrypoint queries this address
+# and publishes what it reads on the metrics volume.
+XRAY_API_LISTEN, XRAY_API_PORT = "127.0.0.1", "10085"
 # docs/DECISIONS.md, section 6.
 DMS_DATASOURCE_UID = "PBFA97CFB590B2093"
 # Secrets are generated in-container and never passed as environment:
@@ -311,6 +314,50 @@ def check_dockerfiles(manifest, compose):
             not any(key.startswith("CLASH_") for key in (compose["services"][service].get("environment") or {})),
             f"services.{service}: no CLASH_* in the compose environment",
         )
+    # Xray's stats API stays on localhost as well, read-only. MoaV's entrypoint
+    # reads a fixed path, so the pinned copy is written there; `configs` is
+    # read-only and cannot hold it.
+    entrypoint = (PKG / "xray" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    check(
+        re.search(rf"^API_LISTEN={re.escape(XRAY_API_LISTEN)}$", code, re.M)
+        and re.search(rf"^API_PORT={XRAY_API_PORT}$", code, re.M),
+        f"xray: the entrypoint must fix the stats API at {XRAY_API_LISTEN}:{XRAY_API_PORT}",
+    )
+    check(
+        re.search(r'\.api = \{tag: "api", services: \["StatsService"\]\}', code) and "HandlerService" not in code,
+        "xray: the entrypoint must overwrite the rendered config's api with StatsService alone",
+    )
+    check(
+        re.search(r'\{tag: "api-in", listen: env\.API_LISTEN, port: \(env\.API_PORT \| tonumber\),', code)
+        and re.search(r'select\(\.tag != "api-in"\)', code),
+        "xray: the entrypoint must replace the rendered config's api-in inbound with the pinned one",
+    )
+    check(
+        re.search(r'\[\{type: "field", inboundTag: \["api-in"\], outboundTag: "api"\}\]', code)
+        and re.search(r'select\(\.outboundTag != "api" and \.outboundTag != \$was\)', code),
+        "xray: the entrypoint must leave api-in as the only route to the stats API",
+    )
+    check(
+        re.search(r"^PINNED_CONFIG=/etc/xray/config\.json$", code, re.M)
+        and re.search(r"^SOURCE_CONFIG=/configs/xray/config\.json$", code, re.M),
+        "xray: the entrypoint must read the configs volume and write the pinned copy where MoaV's entrypoint reads",
+    )
+    order = [code.find(step) for step in ('"$SOURCE_CONFIG" > "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n")]
+    check(
+        -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
+        "xray: the entrypoint must write the pinned config, then run MoaV's entrypoint",
+    )
+    xray_image = re.sub(r"^#.*$", "", dockerfile(compose, "xray"), flags=re.M)
+    check(
+        f"grep -q 'xray api statsquery -s {XRAY_API_LISTEN}:{XRAY_API_PORT} ' /entrypoint.sh" in xray_image,
+        "xray: the build must fail if MoaV's entrypoint stops querying the pinned stats API address",
+    )
+    check(
+        "ln -s" not in xray_image and re.search(r"chown 2000:2000 .*/etc/xray\b", xray_image),
+        "xray: /etc/xray must be the container's own directory, owned by uid 2000, not a link into configs",
+    )
+
     # Each exporter where its data is: sing-box's with sing-box, Xray's reading
     # the metrics volume.
     check("/app/singbox/main.py" in dockerfile(compose, "singbox"), "singbox: the image must carry MoaV's sing-box exporter")
