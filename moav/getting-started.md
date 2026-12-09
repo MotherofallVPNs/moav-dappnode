@@ -74,7 +74,7 @@ If you have the **DMS** package installed, three dashboards appear on their own 
 2. Go to the folder **moav.public dashboards**.
 3. Open **MoaV - sing-box**, **MoaV - Xray (XHTTP)** or **MoaV - AmneziaWG**.
 
-They show connections, traffic and active users. Country panels show `XX` and the site-analytics panels stay empty: this version ships no GeoIP database and no site analytics. Totals cover the time range you select, within DMS's history (15 days by default).
+They show connections, traffic and active users. Country panels show where people connect from for sing-box and Xray (the package downloads a free country database from db-ip.com once a month; nothing about your users is sent) and `XX` for AmneziaWG. The site-analytics panels stay empty: this version has no site analytics. Totals cover the time range you select, within DMS's history (15 days by default).
 
 DMS is optional. Without it the package runs the same; you only lose the dashboards.
 
