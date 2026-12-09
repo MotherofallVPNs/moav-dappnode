@@ -1,0 +1,24 @@
+#!/bin/bash
+# `qrencode`, as far as MoaV's bundle generator uses it, in two parts.
+#
+# generate-user.sh and the lib/ scripts call `qrencode -o FILE -s SIZE [-m MARGIN]
+# [-r CONFIG_FILE | DATA]` for each protocol's QR PNG, and bundle_readme.py embeds
+# those PNGs in README.html. The image has no qrencode, so without this there is
+# no QR in the bundle and none in the README.
+#
+# A Python process per QR is slow on the half core this container gets (about half
+# a second each, most of it importing segno), so a call here only writes down what
+# was asked (to MOAV_QR_SPOOL, in memory, with the data of the link in it), and one
+# `qrencode --flush`, which the Dockerfile adds to generate-user.sh just before the
+# README is made, draws them all in one process (qrencode-flush).
+#
+# Without MOAV_QR_SPOOL (not run by bundles.py) it does nothing, as before.
+set -eu
+spool="${MOAV_QR_SPOOL:-}"
+[ -n "$spool" ] || exit 0
+if [ "${1:-}" = "--flush" ]; then
+    [ -f "$spool" ] || exit 0
+    exec /usr/local/bin/qrencode-flush "$spool"
+fi
+umask 077
+{ for arg in "$@"; do printf '%s\0' "$arg"; done; printf '\036'; } >> "$spool"

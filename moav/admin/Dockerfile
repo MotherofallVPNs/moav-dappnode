@@ -64,6 +64,13 @@ RUN set -eu; \
     [ "$(grep -c 'PORT_REALITY' /app/lib/moav-bundle.sh)" = 1 ]; \
     [ "$(grep -c 'PORT_REALITY' /app/generate-user.sh)" = 1 ]
 
+# Every QR PNG MoaV asks for is drawn in one go, just before the README is made
+# (it embeds them); see bin/qrencode. One line, checked like the edits above.
+RUN set -eu; \
+    sed -i 's|^TEMPLATE_FILE="/templates/client-guide-template.html"$|qrencode --flush \|\| true\n&|' /app/generate-user.sh; \
+    [ "$(grep -c '^qrencode --flush || true$' /app/generate-user.sh)" = 1 ]; \
+    [ "$(grep -A1 '^qrencode --flush' /app/generate-user.sh | tail -1)" = 'TEMPLATE_FILE="/templates/client-guide-template.html"' ]
+
 # The look of MoaV's own admin page: the stylesheet is cut out of its dashboard
 # template at build time, so the pages here share its variables and classes.
 RUN set -eu; \
@@ -73,6 +80,9 @@ RUN set -eu; \
     rm /tmp/moav-dashboard.html
 
 COPY --chmod=755 bin/wg /usr/local/bin/wg
+# MoaV's generator calls `qrencode` for every QR PNG (and its README embeds them).
+COPY --chmod=755 bin/qrencode /usr/local/bin/qrencode
+COPY --chmod=755 bin/qrencode-flush /usr/local/bin/qrencode-flush
 COPY --chmod=755 bin/reconcile.sh /usr/local/bin/moav-reconcile
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
 COPY app/ /srv/control/

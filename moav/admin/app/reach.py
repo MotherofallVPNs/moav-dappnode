@@ -95,7 +95,7 @@ def run_check() -> dict:
     upnp = _global("UPNP_AVAILABLE")
     result = {"at": int(time.time()), "ip": ip, "upnp": {"true": True, "false": False}.get(upnp),
               "loopback_blocked": _global("NO_NAT_LOOPBACK") == "true", "ports": [], "cgnat": False,
-              "note": ""}
+              "all_ok": False, "note": ""}
     ports = published_ports()
     if not ip:
         result["note"] = "DappNode has not told this package its public IP, so there is nothing to check."
@@ -115,6 +115,8 @@ def run_check() -> dict:
     # UDP never fails a probe, so "no port answers" is judged on the TCP ones.
     all_tcp_closed = bool(tcp) and all(s == "closed" for s in tcp)
     result["cgnat"] = in_cgnat or (all_tcp_closed and not result["loopback_blocked"])
+    # Nothing to tell the owner: every port answered and nothing in the way.
+    result["all_ok"] = bool(ports) and all(s == "ok" for s in states) and not result["cgnat"]
     return result
 
 
@@ -134,7 +136,7 @@ def summary(result: dict) -> str:
     if not closed and not refused:
         udp = sum(1 for p in ports if p["proto"] == "udp")
         tail = f" ({udp} UDP: nothing refused them, which is all a UDP probe can show)" if udp else ""
-        return f"All {len(ports)} published ports are reachable from outside{tail}. {upnp}."
+        return f"All {len(ports)} published ports are reachable from outside{tail}."
     text = f"{len(ports) - len(closed) - len(refused)} of {len(ports)} published ports reachable from outside."
     if closed:
         text += f" Not reachable: {', '.join(closed)}."

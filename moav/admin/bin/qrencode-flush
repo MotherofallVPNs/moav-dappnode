@@ -1,0 +1,60 @@
+#!/usr/local/bin/python3
+"""Draw the QR PNGs that bin/qrencode wrote down, with segno, in one process.
+
+Usage: qrencode-flush SPOOL_FILE. Each record is the arguments of one `qrencode`
+call: `-o FILE`, `-s SCALE`, `-m MARGIN`, `-l LEVEL` (medium unless told), and `-r CONFIG_FILE` or DATA.
+A QR that cannot be drawn (data too long for one, a file that is gone) is skipped:
+generate-user.sh does not need it (`|| true`) and the page shows the link without.
+"""
+import sys
+
+import segno
+
+# One mask, not the best of eight: see QR_MASK in app/bundles.py.
+
+
+def draw(args: list[str]) -> None:
+    out, scale, margin, level, source, data = None, 3, 2, "m", None, None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-o", "-s", "-m", "-l", "-r"):
+            i += 1
+            value = args[i]
+            if arg == "-o":
+                out = value
+            elif arg == "-r":
+                source = value
+            elif arg == "-l":
+                level = value.lower()
+            elif arg == "-s":
+                scale = int(value)
+            else:
+                margin = int(value)
+        elif not arg.startswith("-"):
+            data = arg
+        i += 1
+    if source is not None:
+        with open(source, "rb") as handle:
+            data = handle.read().decode("utf-8")
+    if out and data and level in ("l", "m", "q", "h"):
+        try:
+            segno.make(data, error=level, micro=False, mask=4).save(out, kind="png", scale=scale, border=margin)
+        except segno.DataOverflowError:  # too long at this level: the lowest one holds the most
+            segno.make(data, error="l", micro=False, mask=4).save(out, kind="png", scale=scale, border=margin)
+
+
+def main(spool: str) -> int:
+    with open(spool, "rb") as handle:
+        records = handle.read().split(b"\x1e")
+    for record in records:
+        if not record:
+            continue
+        try:
+            draw([part.decode("utf-8") for part in record.split(b"\x00")[:-1]])
+        except (OSError, ValueError, IndexError, UnicodeDecodeError, segno.DataOverflowError):
+            continue
+    return 0
+
+
+sys.exit(main(sys.argv[1]))

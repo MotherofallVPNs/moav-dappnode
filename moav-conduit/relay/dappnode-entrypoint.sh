@@ -48,7 +48,7 @@ DATA_SEND_URL=http://my.dappnode/data-send
 KEY_WAIT_SECONDS=60
 SEND_ATTEMPTS=6
 SEND_PAUSE=10
-HOW_TO="Install Ryve, then open ryve-claim-link on your phone or scan the QR in this package's Logs tab. Next enable Personal Pairing in Ryve and share those links with friends. The claim link holds this station's private key: never share it."
+HOW_TO="Claim this station in the Ryve app with ryve-claim-link (open it on your phone, or scan the QR in this package's Logs tab), then share Personal Pairing links from Ryve. Never share the claim link itself. How-to: https://moav.sh/docs/protocols/#psiphon-conduit"
 
 # busybox wget has no encoder. Every character a link or the line above can
 # hold that is not safe in a query string is listed.

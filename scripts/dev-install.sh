@@ -93,8 +93,11 @@ const username = Object.keys(JSON.parse(fs.readFileSync(`${dir}/admin-passwords.
 if (!username) throw Error("no admin is registered on this DappNode yet");
 const session = { isAdmin: true, username, expires: Date.now() + 1000 * Number(process.env.SESSION_SECONDS) };
 const value = Buffer.from(JSON.stringify(session)).toString("base64");
-const signature = new Keygrip([secret]).sign(`express:sess=${value}`);
-console.log(`header = "Cookie: express:sess=${value}; express:sess.sig=${signature}"`);
+// cookie-session 1.x names the cookie express:sess, 2.x (DAPPMANAGER 0.2.130 and later) session.
+const major = Number(require("/usr/src/app/node_modules/cookie-session/package.json").version.split(".")[0]);
+const name = major >= 2 ? "session" : "express:sess";
+const signature = new Keygrip([secret]).sign(`${name}=${value}`);
+console.log(`header = "Cookie: ${name}=${value}; ${name}.sig=${signature}"`);
 JS
 )"
 [ -n "$COOKIE_CONFIG" ] || die "could not mint an admin session"

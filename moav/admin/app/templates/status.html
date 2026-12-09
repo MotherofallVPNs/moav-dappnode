@@ -76,6 +76,9 @@
     </div>
     <div class="section-body">
         <p class="hint" id="form-msg" role="status"></p>
+        {% if reach.all_ok %}
+        <p><span class="svc-state"><span class="dot running"></span>All {{ reach.ports|length }} published ports are reachable from outside.</span> <span class="user-date">Checked {{ reach.at | timeago }}.</span></p>
+        {% else %}
         {% if reach.cgnat %}
         <div class="banner banner-error"><span><strong>This looks like carrier-grade NAT.</strong> {% if reach.ip and reach.ip.startswith("100.") %}The node's address is in the range providers use to share one public address between customers.{% else %}No published port answers from outside.{% endif %} Forwarding ports on your router cannot help while your provider shares the address. Ask the provider for a public address (many give one on request), or use the Snowflake and Conduit packages, which need no inbound connection.</span></div>
         {% endif %}
@@ -89,6 +92,7 @@
             {% else %}<strong>unknown</strong>.{% endif %}
         </p>
         <p class="hint">Public address checked: <code>{{ reach.ip or "unknown" }}</code>. {{ reach.note }}</p>
+        {% endif %}
     </div>
     <table>
         <thead><tr><th>Port</th><th>Used by</th><th>From outside</th></tr></thead>
@@ -102,7 +106,7 @@
         {% endfor %}
         </tbody>
     </table>
-    <div class="section-body"><p class="hint">Checked {{ reach.at | timeago }} by connecting to each port on the node's public address from inside the package, which takes the same way in as a client. A one-line summary is also on this package's page in the DappNode admin UI, as <code>reachability</code>. A UDP port cannot be confirmed this way: it counts as reachable when nothing refuses it.</p></div>
+    <div class="section-body"><p class="hint">{% if not reach.all_ok %}Checked {{ reach.at | timeago }} by connecting{% else %}Checked by connecting{% endif %} to each port on the node's public address from inside the package, which takes the same way in as a client. A one-line summary is also on this package's page in the DappNode admin UI, as <code>reachability</code>. A UDP port cannot be confirmed this way: it counts as reachable when nothing refuses it.</p></div>
 </div>
 
 <div class="section">
