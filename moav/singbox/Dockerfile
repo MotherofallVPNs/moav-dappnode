@@ -1,10 +1,15 @@
-# moav singbox: sing-box (Reality, Shadowsocks-2022, Snell) under MoaV's entrypoint.
+# moav singbox: sing-box (Reality, Shadowsocks-2022, Snell) under MoaV's
+# entrypoint, with MoaV's sing-box exporter beside it on :9102.
 #
 # Nothing here is compiled. Pinned inputs:
 #   1. the official sing-box release tarball, by tag and SHA-256 per architecture
-#   2. MoaV's sing-box entrypoint and egress-isolation library, by release tag
-#      and SHA-256
+#   2. MoaV's sing-box entrypoint, egress-isolation library and sing-box
+#      exporter, by release tag and SHA-256
 #   3. the two small DappNode scripts in this directory
+#
+# The exporter lives here, not in the `exporters` container, because it polls
+# sing-box's Clash API, and that API only listens on 127.0.0.1 of this
+# container. See ../README.md, "Metrics".
 #
 # The container runs as uid 2000 from its first process and holds no
 # capabilities. See ../README.md, "Capabilities".
@@ -40,10 +45,12 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 
 ARG MOAV_VERSION=v2.5.2
 
-# jq: the egress-isolation rewrite of the config. No iptables: without NET_ADMIN
-# the UDP backstop cannot be installed (see ../README.md, "Open points").
+# jq: the egress-isolation rewrite of the config, and the Clash API pin in
+# dappnode-entrypoint.sh. python3: the exporter, which is stdlib-only. No
+# iptables: without NET_ADMIN the UDP backstop cannot be installed (see
+# ../README.md, "Open points").
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates jq && \
+    apt-get install -y --no-install-recommends ca-certificates jq python3 && \
     rm -rf /var/lib/apt/lists/*
 
 # One fixed identity for the services that share volumes. MoaV's entrypoint
@@ -67,6 +74,25 @@ ADD --checksum=sha256:5902228a0c60923edf084b54ccf0ec4b8a3a70f2b2ddbe9d099ad305e4
     https://raw.githubusercontent.com/MotherofallVPNs/MoaV/${MOAV_VERSION}/scripts/lib/egress-isolation.sh \
     /egress-isolation.sh
 
+# MoaV's sing-box exporter, unmodified. Stdlib only: MoaV installs `maxminddb`
+# for country lookups; it is left out because this phase ships no GeoIP
+# database, and MoaV's geoip.py reports the country as "XX" without it. MoaV's
+# opt-in site analytics module (exporters/lib/sitestats.py) is not included.
+#
+# The directories are made first, with their own mode: `ADD --chmod=644` would
+# give a directory it creates the same 644, and uid 2000 could not enter it.
+RUN mkdir -p /app/singbox /app/lib
+ADD --checksum=sha256:a2826bc2c77840a1fd9f212a3f3261858973ee9adb49353e8d955060b591202b \
+    --chmod=644 \
+    https://raw.githubusercontent.com/MotherofallVPNs/MoaV/${MOAV_VERSION}/exporters/singbox/main.py \
+    /app/singbox/main.py
+ADD --checksum=sha256:50248e0f1f7a9180e95fe3ac8752e87116f73e0ac54326fbcadd666a7d5a89b0 \
+    --chmod=644 \
+    https://raw.githubusercontent.com/MotherofallVPNs/MoaV/${MOAV_VERSION}/exporters/lib/geoip.py \
+    /app/lib/geoip.py
+RUN python3 -c 'import ast, sys; ast.parse(open("/app/singbox/main.py").read())' && \
+    PYTHONPATH=/app/lib python3 -c 'import geoip'
+
 COPY --chmod=755 dappnode-entrypoint.sh /dappnode-entrypoint.sh
 # Ahead of /usr/bin/setpriv on PATH. Fail the build if MoaV's entrypoint stops
 # ending in the one setpriv call the shim stands in for.
@@ -82,21 +108,26 @@ RUN grep -q '^RAW_LOG="/tmp/sing-box-raw.fifo"$' /entrypoint.sh && \
 
 # A new named volume takes the ownership of the directory it is mounted on, in
 # whichever container Docker creates first. So every image that mounts a shared
-# volume carries the same owner on that directory: uid 2000 writes the log the
-# exporter reads, and `configs` (read-only here) stays writable for the admin
-# service.
+# volume carries the same owner on that directory: `configs` (read-only here)
+# stays writable for the admin service. `logs` is this container's alone: uid
+# 2000 writes the scrubbed log and the exporter reads it.
 RUN mkdir -p /configs /var/log/sing-box && \
     chown 2000:2000 /configs /var/log/sing-box
 
-# Not in the compose environment, so neither is offered as a setting.
+# Not in the compose environment, so none of these is offered as a setting.
 # sing-box's official builds already link with multipathtcp=0; this is the same
-# belt and braces MoaV applies to its other Go services.
+# belt and braces MoaV applies to its other Go services. The exporter's
+# CLASH_API is not here: dappnode-entrypoint.sh sets it together with sing-box's
+# side of the same address.
 ENV CONFIG_FILE=/configs/sing-box/config.json \
-    GODEBUG=multipathtcp=0
+    GODEBUG=multipathtcp=0 \
+    PYTHONPATH=/app/lib \
+    PYTHONDONTWRITEBYTECODE=1
 
 USER 2000:2000
 
-# Must equal the ports listed in docker-compose.yml.
-EXPOSE 443/tcp 8388/tcp 8388/udp 8389/tcp
+# The ports listed in docker-compose.yml, and 9102 for the exporter, which is
+# reached over DappNode's network only and is not published on the host.
+EXPOSE 443/tcp 8388/tcp 8388/udp 8389/tcp 9102/tcp
 
 ENTRYPOINT ["/dappnode-entrypoint.sh"]

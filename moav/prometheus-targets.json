@@ -4,7 +4,7 @@
       "job": "singbox-users",
       "package": "moav.public.dappnode.eth"
     },
-    "targets": ["exporters.moav.public.dappnode:9102"]
+    "targets": ["singbox.moav.public.dappnode:9102"]
   },
   {
     "labels": {

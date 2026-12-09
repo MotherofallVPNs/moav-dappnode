@@ -29,8 +29,20 @@ PORTS = {
 }
 # docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE.
 CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
-# Who each service runs as. Exporters run as nobody.
+# Who each service runs as. The Xray exporter runs as nobody; the sing-box
+# exporter runs inside `singbox`, as that container's user.
 RUN_AS = {"admin": "2000:2000", "singbox": "2000:2000", "xray": "2000:2000", "exporters": "65534:65534"}
+# Ports an image exposes on DappNode's network without publishing them on the
+# host: the admin page and the two exporters.
+INTERNAL_PORTS = {
+    "admin": {("80", "tcp")},
+    "singbox": {("9102", "tcp")},
+    "xray": set(),
+    "exporters": {("9103", "tcp")},
+}
+# The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
+# section 12). The exporter that polls it runs in the same container.
+CLASH_LISTEN = "127.0.0.1:9090"
 # docs/DECISIONS.md, section 6.
 DMS_DATASOURCE_UID = "PBFA97CFB590B2093"
 # Secrets are generated in-container and never passed as environment:
@@ -244,26 +256,71 @@ def check_dockerfiles(manifest, compose):
         users = re.findall(r"^USER (\S+)$", text, re.M)
         check(users and users[-1] == RUN_AS[service], f"{service}: the image must end as USER {RUN_AS[service]}")
 
-        exposed = set(re.findall(r"(\d+)/(tcp|udp)", " ".join(re.findall(r"^EXPOSE (.+)$", text, re.M))))
+        exposed = {
+            (port, proto or "tcp")
+            for port, proto in re.findall(r"\b(\d+)(?:/(tcp|udp))?", " ".join(re.findall(r"^EXPOSE (.+)$", text, re.M)))
+        }
         published = {(m[2], m[3]) for m in (re.fullmatch(r"(\d+):(\d+)/(tcp|udp)", p) for p in spec.get("ports", [])) if m}
-        if published:
-            check(exposed == published, f"{service}: EXPOSE in the Dockerfile differs from the compose ports")
+        check(
+            exposed == published | INTERNAL_PORTS[service],
+            f"{service}: EXPOSE in the Dockerfile must be the compose ports plus {sorted(INTERNAL_PORTS[service])}",
+        )
 
-    short = short_name(manifest["name"])
-    clash = re.search(r"CLASH_API=(\S+)", dockerfile(compose, "exporters"))
-    check(
-        clash and clash[1] == f"http://singbox.{short}.dappnode:9090",
-        f"exporters: CLASH_API must be http://singbox.{short}.dappnode:9090 (full alias, never a bare service name)",
-    )
     for service in ("singbox", "xray"):
         entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
         check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
+
+    entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
     # MoaV's sing-box entrypoint skips log scrubbing when its FIFO is left over
     # from the previous run. DappNode has no tmpfs, so the entrypoint clears it.
-    entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
+    # What is written to /tmp for this run has to come after that.
+    order = [code.find(step) for step in ("find /tmp -mindepth 1 -delete\n", "> \"$PINNED_CONFIG\"", "\nexec /entrypoint.sh\n")]
     check(
-        re.search(r"^find /tmp -mindepth 1 -delete\n+exec /entrypoint\.sh$", entrypoint, re.M),
-        "singbox: the entrypoint must empty /tmp right before MoaV's entrypoint, or a restart logs destinations unscrubbed",
+        -1 not in order and order == sorted(order) and code.rstrip().endswith("exec /entrypoint.sh"),
+        "singbox: the entrypoint must empty /tmp, then write the pinned config, then run MoaV's entrypoint, "
+        "or a restart logs destinations unscrubbed",
+    )
+
+    # The Clash API stays on localhost with the exporter beside it. Neither end
+    # may come from the image or the compose environment, where the owner or a
+    # later edit could move it onto the shared network.
+    check(
+        re.search(rf"^CLASH_LISTEN={re.escape(CLASH_LISTEN)}$", code, re.M),
+        f"singbox: the entrypoint must fix the Clash API at {CLASH_LISTEN}",
+    )
+    check(
+        re.search(r'^export CLASH_API="http://\$\{CLASH_LISTEN\}"$', code, re.M),
+        "singbox: the entrypoint must point the exporter at the address it pins sing-box to",
+    )
+    check(
+        re.search(r"\.experimental\.clash_api = \{external_controller: env\.CLASH_LISTEN, secret: env\.CLASH_SECRET\}", code),
+        "singbox: the entrypoint must overwrite the rendered config's clash_api with the pinned address and secret",
+    )
+    check(
+        re.search(r'^\s*CLASH_TOKEN="\$CLASH_SECRET" python3 -u /app/singbox/main\.py', code, re.M),
+        "singbox: the entrypoint must start MoaV's sing-box exporter with this run's Clash API secret",
+    )
+    check(not re.search(r"^export CLASH_(SECRET|TOKEN)\b", code, re.M), "singbox: the Clash API secret must not be exported")
+    for service in compose["services"]:
+        check(
+            not re.search(r"\bCLASH_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)),
+            f"{service}: no CLASH_* in the image environment; the singbox entrypoint owns the Clash API address",
+        )
+        check(
+            not any(key.startswith("CLASH_") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no CLASH_* in the compose environment",
+        )
+    # Each exporter where its data is: sing-box's with sing-box, Xray's reading
+    # the metrics volume.
+    check("/app/singbox/main.py" in dockerfile(compose, "singbox"), "singbox: the image must carry MoaV's sing-box exporter")
+    check(
+        "singbox" not in re.sub(r"^#.*$", "", dockerfile(compose, "exporters"), flags=re.M),
+        "exporters: the sing-box exporter lives in the singbox image",
+    )
+    check(
+        {v[0] for v in mounts(compose["services"]["exporters"]).values()} == {"metrics"},
+        "services.exporters: mounts the metrics volume only",
     )
 
 
@@ -288,6 +345,11 @@ def check_wizard(wizard, compose):
 
 def check_targets(targets, compose, manifest):
     short = short_name(manifest["name"])
+    check(
+        {(e.get("labels", {}).get("job"), tuple(e.get("targets", []))) for e in targets}
+        == {("singbox-users", (f"singbox.{short}.dappnode:9102",)), ("xray-users", (f"exporters.{short}.dappnode:9103",))},
+        "the Prometheus targets must be the sing-box exporter in singbox (:9102) and the Xray exporter in exporters (:9103)",
+    )
     for entry in targets:
         check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
         for target in entry.get("targets", []):
