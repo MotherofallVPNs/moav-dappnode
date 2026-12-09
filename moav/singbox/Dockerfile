@@ -7,7 +7,7 @@
 #      exporter, by release tag and SHA-256
 #   3. the two small DappNode scripts in this directory
 #
-# The exporter lives here, not in the `exporters` container, because it polls
+# The exporter lives here, not in the `moav-exporters` container, because it polls
 # sing-box's Clash API, and that API only listens on 127.0.0.1 of this
 # container. See ../README.md, "Metrics".
 #
@@ -46,11 +46,12 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 ARG MOAV_VERSION=v2.5.2
 
 # jq: the egress-isolation rewrite of the config, and the Clash API pin in
-# dappnode-entrypoint.sh. python3: the exporter, which is stdlib-only. No
-# iptables: without NET_ADMIN the UDP backstop cannot be installed (see
-# ../README.md, "Open points").
+# dappnode-entrypoint.sh. python3 and python3-maxminddb: the exporter and the
+# reader of the GeoIP database it looks countries up in. No iptables: without
+# NET_ADMIN the UDP backstop cannot be installed (see ../README.md, "Open
+# points").
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates jq python3 && \
+    apt-get install -y --no-install-recommends ca-certificates jq python3 python3-maxminddb && \
     rm -rf /var/lib/apt/lists/*
 
 # One fixed identity for the services that share volumes. MoaV's entrypoint
@@ -74,10 +75,10 @@ ADD --checksum=sha256:5902228a0c60923edf084b54ccf0ec4b8a3a70f2b2ddbe9d099ad305e4
     https://raw.githubusercontent.com/MotherofallVPNs/MoaV/${MOAV_VERSION}/scripts/lib/egress-isolation.sh \
     /egress-isolation.sh
 
-# MoaV's sing-box exporter, unmodified. Stdlib only: MoaV installs `maxminddb`
-# for country lookups; it is left out because this phase ships no GeoIP
-# database, and MoaV's geoip.py reports the country as "XX" without it. MoaV's
-# opt-in site analytics module (exporters/lib/sitestats.py) is not included.
+# MoaV's sing-box exporter, unmodified. Its country lookups read the database
+# on the `geoip` volume, which the `moav-exporters` container keeps up to date; with
+# none it reports "XX". MoaV's opt-in site analytics module
+# (exporters/lib/sitestats.py) is not included.
 #
 # The directories are made first, with their own mode: `ADD --chmod=644` would
 # give a directory it creates the same 644, and uid 2000 could not enter it.
@@ -91,7 +92,7 @@ ADD --checksum=sha256:50248e0f1f7a9180e95fe3ac8752e87116f73e0ac54326fbcadd666a7d
     https://raw.githubusercontent.com/MotherofallVPNs/MoaV/${MOAV_VERSION}/exporters/lib/geoip.py \
     /app/lib/geoip.py
 RUN python3 -c 'import ast, sys; ast.parse(open("/app/singbox/main.py").read())' && \
-    PYTHONPATH=/app/lib python3 -c 'import geoip'
+    PYTHONPATH=/app/lib python3 -c 'import geoip, maxminddb'
 
 COPY --chmod=755 dappnode-entrypoint.sh /dappnode-entrypoint.sh
 # Ahead of /usr/bin/setpriv on PATH. Fail the build if MoaV's entrypoint stops
@@ -109,10 +110,12 @@ RUN grep -q '^RAW_LOG="/tmp/sing-box-raw.fifo"$' /entrypoint.sh && \
 # A new named volume takes the ownership of the directory it is mounted on, in
 # whichever container Docker creates first. So every image that mounts a shared
 # volume carries the same owner on that directory: `configs` (read-only here)
-# stays writable for the admin service. `logs` is this container's alone: uid
-# 2000 writes the scrubbed log and the exporter reads it.
-RUN mkdir -p /configs /var/log/sing-box && \
-    chown 2000:2000 /configs /var/log/sing-box
+# stays writable for the moav-admin service. `logs` is this container's alone: uid
+# 2000 writes the scrubbed log and the exporter reads it. `geoip` is mounted
+# read-only and written by the `moav-exporters` container, as `nobody`.
+RUN mkdir -p /configs /var/log/sing-box /geoip && \
+    chown 2000:2000 /configs /var/log/sing-box && \
+    chown 65534:65534 /geoip
 
 # Not in the compose environment, so none of these is offered as a setting.
 # sing-box's official builds already link with multipathtcp=0; this is the same
@@ -128,6 +131,6 @@ USER 2000:2000
 
 # The ports listed in docker-compose.yml, and 9102 for the exporter, which is
 # reached over DappNode's network only and is not published on the host.
-EXPOSE 443/tcp 8388/tcp 8388/udp 8389/tcp 9102/tcp
+EXPOSE 4443/tcp 8388/tcp 8388/udp 8389/tcp 9102/tcp
 
 ENTRYPOINT ["/dappnode-entrypoint.sh"]

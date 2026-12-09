@@ -10,16 +10,16 @@ How the `moav` package gets onto a DappNode today, and what its settings mean.
 |---|---|
 | DappNode | The manifest asks for 0.3.28 or later (`minimumDappnodeVersion`). That is the version the research was done against; it has not been tested as a lower bound |
 | DAPPMANAGER | 0.2.128 or later for the development install (`packageInstallDev`) |
-| Architecture | amd64 or arm64. The test node is amd64; `awg` has not run on an arm64 node |
+| Architecture | amd64 or arm64. The test node is amd64; `moav-awg` has not run on an arm64 node |
 | Network | A public IP address. Behind carrier-grade NAT nobody can connect |
-| Free ports | 443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 51821/udp |
-| Host | `/dev/net/tun`, for the `awg` service |
+| Free ports | 4443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp, 51821/udp |
+| Host | `/dev/net/tun`, for the `moav-awg` service |
 | Access | Root over SSH. On the node: `docker` with compose and buildx, `curl`, `python3` |
 | DMS | Optional. Without it the package runs the same and has no dashboards |
 
 The package was installed and checked on one test node: DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public IP address and no UPnP.
 
-**Port 443 and DappNode's HTTPS package.** That package holds 443. On a node that has it, this package cannot be installed as it stands: the install fails and DappNode rolls it back.
+**Reality is on 4443, not 443.** DappNode's HTTPS package holds 443, so the default is 4443, which that package does not use. 443 blends in best with ordinary HTTPS; the port can change in a later release, once the control plane can carry it into client configs. Nothing in this package listens on 443.
 
 ## Install on a node
 
@@ -41,13 +41,13 @@ The script also places the package's avatar where DAPPMANAGER looks for a locall
 
 Nothing is uploaded to IPFS and nothing is published. What `dev-install.sh` does:
 
-1. Builds the five images on the node with `docker compose build`, so they are native.
-2. Saves all five into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
+1. Builds the seven images on the node with `docker compose build`, so they are native.
+2. Saves all seven into one tarball. DAPPMANAGER refuses a tarball with a tag missing or a tag it does not expect.
 3. Uploads the tarball to DAPPMANAGER (`POST /upload`).
 4. Asks DAPPMANAGER to install it (`packageInstallDev`), with the manifest, the compose file and the setup wizard. `dev-release.py` first folds the release files into the manifest: the disclaimer, `getting-started.md`, the scrape targets and the dashboards. Without that step the package installs and DMS never hears of it.
 5. Prints the package's containers.
 
-**Large installs go through `/mcp`, not `/rpc`.** DAPPMANAGER's `/rpc` endpoint takes a request of 100 kB at most. The manifest carries the three dashboards, and with them the request is about 106 kB. So the script now sends the install to DAPPMANAGER's `/mcp` endpoint, which takes about 1.6 MB and runs the same install as the MCP tool `dappnode_install_dev_package`. It picks the endpoint by size: a request that fits still goes to `/rpc`.
+**Large installs go through `/mcp`, not `/rpc`.** DAPPMANAGER's `/rpc` endpoint takes a request of 100 kB at most. The manifest carries the four dashboards, and with them the request is about 138 kB. So the script now sends the install to DAPPMANAGER's `/mcp` endpoint, which takes about 1.6 MB and runs the same install as the MCP tool `dappnode_install_dev_package`. It picks the endpoint by size: a request that fits still goes to `/rpc`.
 
 What that means on the node:
 
@@ -59,21 +59,23 @@ What the development install does not do: it does not show the disclaimer, and i
 
 ## After the install
 
-- The package is listed under "My custom packages", with five containers.
-- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
-- `singbox`, `xray` and `awg` are running and idle. Nothing listens on the published ports until a config exists.
-- If DMS is installed, three dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
+- The package is listed under "My custom packages", with seven containers.
+- `http://moav.public.dappnode` shows a placeholder page. It answers inside DappNode's network only: `moav-admin` publishes no port. It was reached from another package's container, and not yet tried over the owner's VPN.
+- `moav-singbox`, `moav-xray` and `moav-awg` are running and idle. Nothing listens on the published ports until a config exists.
+- If DMS is installed, four dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
 - The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md). It describes the package as it will behave once the control plane exists, and says so at the top.
 
 ### Ports
 
 | Port | Protocol | Service |
 |---|---|---|
-| 443/tcp | Reality | `singbox` |
-| 8388/tcp and 8388/udp | Shadowsocks-2022 | `singbox` |
-| 8389/tcp | Snell | `singbox` |
-| 2096/tcp | XHTTP | `xray` |
-| 51821/udp | AmneziaWG | `awg` |
+| 4443/tcp | Reality | `moav-singbox` |
+| 8388/tcp and 8388/udp | Shadowsocks-2022 | `moav-singbox` |
+| 8389/tcp | Snell | `moav-singbox` |
+| 2096/tcp | XHTTP | `moav-xray` |
+| 993/tcp | Telegram MTProxy | `moav-telemt` |
+| 8080/tcp | AmneziaWG over wstunnel | `moav-wstunnel` |
+| 51821/udp | AmneziaWG | `moav-awg` |
 
 DappNode forwards published ports through UPnP when the router supports it; otherwise forward them to the node by hand. UPnP forwarding of these ports has not been checked: the test node has none.
 
@@ -81,21 +83,24 @@ DappNode forwards published ports through UPnP when the router supports it; othe
 
 ## Settings
 
-`setup-wizard.json` defines seven fields. DappNode shows them under the package's **Config** tab.
+`setup-wizard.json` defines ten fields. DappNode shows them under the package's **Config** tab.
 
-**In this version they are stored and not applied.** Each is kept as an environment value on the `admin` service, and nothing reads it. Switching a protocol off here does not stop it.
+**In this version they are stored and not applied.** Each is kept as an environment value on the `moav-admin` service, and nothing reads it. Switching a protocol off here does not stop it.
 
 | Field | Variable | Default | Accepts | Meaning |
 |---|---|---|---|---|
-| Reality | `ENABLE_REALITY` | `true` | `true`, `false` | Offer VLESS with Reality on 443/tcp |
+| Reality | `ENABLE_REALITY` | `true` | `true`, `false` | Offer VLESS with Reality on 4443/tcp |
 | XHTTP | `ENABLE_XHTTP` | `true` | `true`, `false` | Offer VLESS over XHTTP with Reality on 2096/tcp |
 | Shadowsocks-2022 | `ENABLE_SS` | `true` | `true`, `false` | Offer Shadowsocks-2022 on 8388, tcp and udp |
 | Snell | `ENABLE_SNELL` | `true` | `true`, `false` | Offer Snell v5 on 8389/tcp |
 | AmneziaWG | `ENABLE_AMNEZIAWG` | `true` | `true`, `false` | Offer AmneziaWG on 51821/udp |
+| Telegram MTProxy | `ENABLE_TELEMT` | `true` | `true`, `false` | Offer the Telegram proxy on 993/tcp |
+| AmneziaWG over wstunnel | `ENABLE_WSTUNNEL` | `true` | `true`, `false` | Offer AmneziaWG inside a WebSocket on 8080/tcp, for networks that block UDP |
 | Reality target | `REALITY_TARGET` | `dl.google.com:443` | `host:port` | The website Reality imitates. It must support TLS 1.3 and HTTP/2. Avoid very well-known sites; see [Choosing a Reality Target](https://moav.sh/docs/SETUP/#choosing-a-reality-target-sni) |
+| Telegram proxy front domain | `TELEMT_TLS_DOMAIN` | `dl.google.com` | a host name, no port | The website the Telegram proxy imitates. It must serve TLS 1.3 on 443 |
 | Users to create | `INITIAL_USERS` | `1` | 1 to 10 | How many users to create at first start. Keep it small: every user leaves from your home IP address |
 
-There is no password field, on purpose: every package on a DappNode can read another package's settings. The seven names are MoaV's own bootstrap inputs. Whether they stay is an open decision in [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).
+There is no password field, on purpose: every package on a DappNode can read another package's settings. The ten names are MoaV's own bootstrap inputs. Whether they stay is an open decision in [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).
 
 Egress isolation is not a setting. It is always on.
 
@@ -113,4 +118,4 @@ To run the package on a workstation without a DappNode, see [moav/README.md, "De
 
 ## The release path
 
-`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).
+`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `moav-awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).

@@ -12,6 +12,7 @@
 #   3. idles until a config exists, instead of exiting and restart-looping
 #   4. empties /tmp, so that a restarted container scrubs its log again
 #   5. pins the Clash API to localhost, behind a secret made for this run
+#   6. pins the Reality inbound to the published port, 4443
 set -eu
 
 CONFIG_FILE="${CONFIG_FILE:?set in the image}"
@@ -50,11 +51,36 @@ fi
 # proxy down with it, and Prometheus shows the target as down meanwhile. After
 # the `exec` below this loop is a child of sing-box, like the helpers MoaV's
 # entrypoint leaves behind, and ends with the container.
+#
+# The exporter opens the GeoIP database once, when it starts. The `moav-exporters`
+# container writes that file (on the first start after an install, and once a
+# month) and replaces it by rename, so a new file is a new inode: the exporter
+# is started again when it changes, to load it. It is the one thing in this
+# container that needs the database, and a restart only resets its in-memory
+# totals, which Prometheus reads as a counter reset.
 (
+    GEOIP_DB=/geoip/dbip-country-lite.mmdb
+    geoip_id() { stat -c '%i %Y %s' "$GEOIP_DB" 2>/dev/null || echo none; }
     while true; do
-        CLASH_TOKEN="$CLASH_SECRET" python3 -u /app/singbox/main.py || true
-        log "the sing-box exporter exited; starting it again in 5 seconds"
-        sleep 5
+        GEOIP_SEEN="$(geoip_id)"
+        CLASH_TOKEN="$CLASH_SECRET" python3 -u /app/singbox/main.py &
+        EXPORTER_PID=$!
+        NEW_DB=""
+        while kill -0 "$EXPORTER_PID" 2>/dev/null; do
+            sleep 10
+            if [ "$(geoip_id)" != "$GEOIP_SEEN" ]; then
+                NEW_DB=1
+                kill "$EXPORTER_PID" 2>/dev/null || true
+                break
+            fi
+        done
+        wait "$EXPORTER_PID" || true
+        if [ -n "$NEW_DB" ]; then
+            log "the GeoIP database changed; started the sing-box exporter again to load it"
+        else
+            log "the sing-box exporter exited; starting it again in 5 seconds"
+            sleep 5
+        fi
     done
 ) &
 
@@ -66,7 +92,7 @@ fi
 # container idles; it cannot be told to idle while a config is present.
 if [ ! -s "$CONFIG_FILE" ]; then
     log "no config at ${CONFIG_FILE}: the control plane has not rendered one"
-    log "idling; nothing listens on 443, 8388 or 8389 until it does"
+    log "idling; nothing listens on 4443, 8388 or 8389 until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
@@ -91,9 +117,17 @@ find /tmp -mindepth 1 -delete
 # MoaV's entrypoint reads CONFIG_FILE once, so it is given a copy with the Clash
 # API set as above, whatever the rendered config says about it. `configs` is
 # read-only here and is left alone.
+#
+# The Reality inbound listens on the port the package publishes, whatever the
+# rendered config says: host port == container port, and a package cannot learn
+# a remapped one. It is 4443 and not 443 because DappNode's HTTPS package holds
+# 443 (docs/DECISIONS.md, section 13). A Reality inbound is a VLESS inbound with
+# tls.reality.enabled.
+REALITY_PORT=4443
 PINNED_CONFIG=/tmp/sing-box-config.pinned.json
-if ! CLASH_LISTEN="$CLASH_LISTEN" CLASH_SECRET="$CLASH_SECRET" jq \
-    '.experimental.clash_api = {external_controller: env.CLASH_LISTEN, secret: env.CLASH_SECRET}' \
+if ! CLASH_LISTEN="$CLASH_LISTEN" CLASH_SECRET="$CLASH_SECRET" REALITY_PORT="$REALITY_PORT" jq \
+    '.experimental.clash_api = {external_controller: env.CLASH_LISTEN, secret: env.CLASH_SECRET}
+     | (.inbounds[]? | select(.type == "vless" and .tls.reality.enabled == true) | .listen_port) = (env.REALITY_PORT | tonumber)' \
     "$CONFIG_FILE" > "$PINNED_CONFIG"; then
     log "could not read ${CONFIG_FILE} as JSON; not starting"
     exit 1

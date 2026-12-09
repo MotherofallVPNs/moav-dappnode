@@ -1,0 +1,6 @@
+# The one dependency of MoaV's geoip.py, pinned by hash for both architectures
+# (the musllinux cp311 wheels; python:3.11-alpine is musl). Installed with
+# --require-hashes --only-binary, so nothing else is fetched or compiled.
+maxminddb==3.3.0 \
+    --hash=sha256:9add6485ddb57071d919dcb8ee98617392d143ac39dad797d9786701d8397c7c \
+    --hash=sha256:de07a78680594a9b4c49bab13c7b3d280068ee4846a1580787ed3ca800e1604f

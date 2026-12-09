@@ -5,14 +5,14 @@
 # and http://moav.public.dappnode answers. It does nothing else.
 #
 # TODO(control-plane): replace this with the controller described in
-# ../CONTROL_PLANE.md. Until then no config is rendered, so the singbox and
-# xray containers idle and the package relays no traffic.
+# ../CONTROL_PLANE.md. Until then no config is rendered, so the moav-singbox and
+# moav-xray containers idle and the package relays no traffic.
 set -eu
 
 log() { echo "[moav-admin] $*"; }
 
 log "STUB: the package-side control plane is not implemented"
-log "no keys, users or configs are created; singbox and xray stay idle"
+log "no keys, users or configs are created; moav-singbox and moav-xray stay idle"
 log "the settings from the setup wizard are stored on this service and not read"
 
 # Runs as PID 1. Python installs no SIGTERM handler, and PID 1 ignores a signal
