@@ -1,6 +1,6 @@
 # MoaV is installed
 
-> **This version is a scaffold and relays nothing.** The part that creates keys, users and client configurations (the control plane) is not built yet. Until it is, the `singbox`, `xray` and `awg` services wait idle and `http://moav.public.dappnode` shows a placeholder. Everything below describes how the package behaves once that part exists.
+> **Setup is manual in this release.** The built-in setup that creates keys, users and client configurations is not finished yet. Until it is, you place the server configurations on the package's `configs` volume yourself, following [the install guide](https://github.com/MotherofallVPNs/moav-dappnode/blob/main/docs/INSTALL.md), and `http://moav.public.dappnode` shows a placeholder page. With a configuration in place, every protocol below relays traffic as described.
 
 MoaV turns your DappNode into a proxy server for people you choose. They connect to your node from a censored network and reach the open internet through it.
 
@@ -41,13 +41,11 @@ This first release needs no domain name and no TLS certificate.
 
 ## Ports
 
-| Port | Protocol | Service |
-|---|---|---|
-| 443/tcp | Reality | `singbox` |
-| 8388/tcp and 8388/udp | Shadowsocks-2022 | `singbox` |
-| 8389/tcp | Snell | `singbox` |
-| 2096/tcp | XHTTP | `xray` |
-| 51821/udp | AmneziaWG | `awg` |
+- **443/tcp**: Reality, on the `singbox` service
+- **8388/tcp and 8388/udp**: Shadowsocks-2022, on `singbox`
+- **8389/tcp**: Snell, on `singbox`
+- **2096/tcp**: XHTTP, on the `xray` service
+- **51821/udp**: AmneziaWG, on the `awg` service
 
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
@@ -62,13 +60,11 @@ In this version it is a placeholder. No password is asked for in the setup wizar
 
 ## Settings
 
-Under the package's **Config** tab. In this version they are stored and not yet applied.
+Under the package's **Config** tab. In this release they are stored for the built-in setup and not yet applied.
 
-| Setting | Default | What it does |
-|---|---|---|
-| Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG | on | Which protocols to offer |
-| Reality target | `dl.google.com:443` | The website Reality imitates. Avoid very well-known sites |
-| Users to create | 1 | Users created at first start |
+- **Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG** (default on): which protocols to offer.
+- **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites.
+- **Users to create** (default 1): users created at first start.
 
 ## Dashboards
 
