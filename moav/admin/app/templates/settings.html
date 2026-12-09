@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %} · Settings{% endblock %}
+{% block body %}
+<div class="section">
+    <div class="section-head"><h2>Change the admin password</h2></div>
+    <div class="section-body" id="pw-form-box">
+        <p>The new password is made here, not typed: it is long and random. It is shown once, on this page, and also replaces <code>admin-password</code> on this package's page in the DappNode admin UI. Only a hash of it is kept.</p>
+        <form class="add-form" data-password>
+            <label>Current password <input name="current" type="password" required autocomplete="current-password" spellcheck="false"></label>
+            <button class="btn btn-green" type="submit">Make a new password</button>
+        </form>
+        <p class="hint" id="form-msg" role="status"></p>
+        <p class="hint">The current password stops working at once, and the browser will ask for the new one. If the password is ever lost, delete <code>admin/password.hash</code> from this package's state in the DappNode File Manager tab and restart the package: the next start makes a new one and sends it to the package page.</p>
+    </div>
+    <div class="section-body" id="pw-result" hidden>
+        <p><strong>Your new password.</strong> It is not shown again.</p>
+        <pre class="secret" id="new-password"></pre>
+        <button class="btn" data-copy="new-password">Copy</button>
+        <p class="hint" id="pw-page-note"></p>
+        <p><a class="btn" href="/">Back to the overview</a> <span class="hint">(the browser will ask for the new password)</span></p>
+    </div>
+</div>
+{% endblock %}

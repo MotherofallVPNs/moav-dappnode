@@ -1,6 +1,6 @@
 # Design: the `moav` control plane on DappNode
 
-**Status: approved 2026-12-09, being built in the phases of section 5. Supersedes the open decisions in [../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).**
+**Status: approved 2026-12-09, built in the phases of section 5 (all three done, 0.5.0). Supersedes the open decisions in [../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md).**
 
 The control plane is the part of the `moav` package that creates the server's keys, creates and revokes users, renders the server configs, hands each user a client bundle, and tells the running protocol services about a change. Today none of that exists in the package: the configs on the test node were written by hand. This is the design to build it.
 
@@ -82,7 +82,7 @@ The gate that already exists ("idle until a config appears") stays; the watcher 
 
 ### 3.4 Status without Docker
 
-`moav-admin` shows per protocol: configured (config present), listening (TCP connect to the service's port from inside the package network), serving (the exporter's series: `moav-singbox:9102`, `moav-exporters:9103` and `:9587`, telemt's), and for AmneziaWG the peer list with last handshake from the filtered state file on `awgmetrics` (mounted read-only). No Docker, no guessing.
+`moav-admin` shows per protocol: enabled (the wizard toggle), configured (config present), listening (TCP connect to the service's port from inside the package network), serving (the exporter's series: `moav-singbox:9102`, `moav-exporters:9103` and `:9587`, telemt's), why the service last stopped itself, and for AmneziaWG the peer list with last handshake from the filtered state file on `awgmetrics` (mounted read-only). No Docker, no guessing. Section 8 says what was built.
 
 ### 3.5 Authentication and exposure
 
@@ -111,7 +111,7 @@ The gate that already exists ("idle until a config appears") stays; the watcher 
 |---|---|---|
 | 1 | Bootstrap + reconcile + generation watchers in all protocol entrypoints + `data-send` hand-off. A fresh store install comes up relaying, with `INITIAL_USERS` bundles visible in the UI behind the password. | 2 worker days |
 | 2 | Users: create, revoke, list, QR, regenerate; batch operations; last-seen from metrics. | 1 to 2 worker days. **Done** (0.4.0), see section 7 |
-| 3 | Status page; password rotation; IP vs hostname choice; UPnP/CGNAT warning from `UPNP_AVAILABLE`. | 1 worker day |
+| 3 | Status page; password rotation; IP vs hostname choice; UPnP/CGNAT warning from `UPNP_AVAILABLE`. | 1 worker day. **Done** (0.5.0), see section 8 |
 
 Each phase is verified on the test node the same way the protocols were: fresh install, no hand-written config, traffic through each protocol from a bundle the UI produced, egress isolation re-checked.
 
@@ -131,5 +131,16 @@ Everything in 3.2 is built, with these points settled in the build:
 4. **A user's AmneziaWG address** is the next free one after those already in the config being built, so the reconcile adds the users that already have an address first. A new user can never be handed one that is still to be added for someone else.
 5. **`INITIAL_USERS`** is a first-start value that can be raised. `state/admin/initial-users` holds the highest value applied; a start with a higher value creates the missing `user01`, `user02`... up to it, and never deletes on a lower one. A user the owner revoked is not made again. A state from before the file existed counts as having applied the highest `userNN` it holds.
 6. **Changes need a header.** The browser keeps the Basic credentials for the address and sends them on a request a page on another website makes, so a change (anything but GET) must carry `X-Moav-Admin: 1` and is refused if the browser says it came from another site. A cross-site page cannot add the header without a CORS preflight, which the service never answers.
-7. **Last seen** comes from the exporters the package already scrapes, and is held in memory only. The exporters do not report a time: AmneziaWG gives each peer's latest handshake (exact); sing-box and Xray give a connection count and an "active in the last five minutes" flag, so moav-admin looks every half minute and notes when a count goes up; telemt's exporter reports totals and nothing per user. After a restart of `moav-admin` a user who has connected before shows "earlier" until they connect again.
+7. **Last seen** comes from the exporters the package already scrapes, and is held in memory only. The exporters do not report a time: AmneziaWG gives each peer's latest handshake (exact); sing-box and Xray give a connection count and an "active in the last five minutes" flag, so moav-admin looks every half minute and notes when a count goes up; telemt's exporter reports totals and nothing per user. In phase 2 this was held in memory only, so after a restart of `moav-admin` a user who had connected shows "earlier" until they connect again; phase 3 keeps the times across a restart (section 8, point 7).
 
+## 8. Phase 3 as built (0.5.0)
+
+Everything in 3.4, 3.5 and the last sentence of 3.1 is built, with these points settled in the build:
+
+1. **Status.** Per protocol the page shows *enabled* (wizard), *configured* (config present), *listening* (TCP connect from `moav-admin` to the service, or for AmneziaWG its published interface being up), *serving* (the exporter answers `/metrics` **and** has the series that exists only while the protocol runs: `singbox_active_connections`, `xray_total_users`, `amneziawg_interface_info`, `telemt_api_up` = 1; wstunnel has no exporter and says so) and the last restart reason. The answer is cached for 10 seconds. No Docker is involved.
+2. **Why a service restarted.** There is no Docker to ask, so each watcher writes one line, `<epoch> <reason>` (fixed text, no key, no name), before it stops its container: to a new `status` volume (`/var/lib/moav-status/<service>.restart`, writable in the four services that exit-to-restart, read-only in `moav-admin`), and for `moav-awg` to `restart-reason` on `awgmetrics`, which it already writes. A container that crashed on its own leaves no reason and is not listed.
+3. **AmneziaWG on the page.** The peer list is the filtered state file joined with the names file `moav-awg` already publishes: name, last handshake, transfer; the file has no endpoint. `ip_forward` is a property of `moav-awg`'s own network namespace, so `moav-awg` publishes it (`ip-forward` on `awgmetrics`) and the page shows that, not `moav-admin`'s own.
+4. **Password rotation.** `POST /api/admin/password` with `{"current": ...}` (checked against the hash, counted by the same rate limit), then the server makes the new password, stores its hash by temp file and rename, marks it delivered, sends `admin-password` again and returns it once in the reply. Three attempts at DAPPMANAGER inline; if all fail the reply says so and a background thread keeps trying, and a later rotation supersedes it. The password is not logged. The file-delete recovery is unchanged.
+5. **Address in bundles.** `state/admin/settings.json`, `{"bundle_host": "ip" | "hostname"}`, default `ip`. The reconcile never uses the host (a constant goes into the telemt config), so a change re-renders nothing: bundles are made when opened. The wizard has no field for it, so there is one place to set it, the Users page. A value DappNode did not provide cannot be chosen.
+6. **Reachability.** `reach.py` connects from `moav-admin` to each published port of the protocols that are on, on the node's `PUBLIC_IP`, with a 3 second timeout, every 10 minutes and on demand ("Check again"). It states two limits. When DappNode reports `NO_NAT_LOOPBACK` the check is not run (it would fail for every port, forwarded or not) and the page says to test from another network. UDP does not answer a probe: a UDP port counts as reachable when no ICMP port-unreachable comes back, and when no TCP port gets through either, the UDP ports say "cannot be confirmed" instead. The CGNAT note appears when `PUBLIC_IP` is in `100.64.0.0/10` or every TCP port times out. A one-line summary is sent as `reachability` when it changes.
+7. **Last seen** keeps its times across a restart of `moav-admin` in `state/admin/lastseen.json` (user names and times, nothing else; revoked and regenerated users are dropped from it).

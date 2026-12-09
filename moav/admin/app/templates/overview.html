@@ -6,6 +6,10 @@
 <div class="banner banner-error"><span>DappNode has not told this package its public address, so bundles cannot be made. It is the global PUBLIC_IP.</span></div>
 {% endif %}
 
+{% if reach and (reach.cgnat or reach.ports|selectattr("state", "equalto", "closed")|list) %}
+<div class="banner banner-error"><span>{{ reach.ports|selectattr("state", "equalto", "closed")|list|length }} of {{ reach.ports|length }} published ports cannot be reached from outside, so people cannot connect to those protocols. <a href="/status#reach">See which, and what to do.</a></span></div>
+{% endif %}
+
 <div class="stats">
     <div class="stat">
         <div class="stat-label">Protocols listening</div>
@@ -23,7 +27,7 @@
 </div>
 
 <div class="section">
-    <div class="section-head"><h2>Protocols</h2></div>
+    <div class="section-head"><h2>Protocols</h2><a class="dl-link" href="/status">Full status</a></div>
     <table>
         <thead><tr><th>Protocol</th><th>Port</th><th>Served by</th><th>State</th></tr></thead>
         <tbody>
@@ -35,7 +39,7 @@
                 <td>
                     <span class="svc-state">
                     <span class="dot {% if p.state == 'listening' %}running{% elif p.state == 'off' %}stopped{% else %}starting{% endif %}"></span>
-                    {{ p.state }}{% if p.note %} <span class="user-date">· {{ p.note }}</span>{% endif %}{% if p.detail %} <span class="user-date">· {{ p.detail }}</span>{% endif %}
+                    {{ p.state }}{% if p.note %} <span class="user-date">· {{ p.note }}</span>{% endif %}{% if p.key == 'awg' and p.enabled %} <span class="user-date">· {{ snap.awg.peers|length }} peers, {{ snap.awg.with_handshake }} with a handshake</span>{% endif %}
                     </span>
                 </td>
             </tr>

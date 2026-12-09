@@ -3,6 +3,19 @@
 {% block body %}
 {% if error %}<div class="banner banner-error"><span>{{ error }}</span></div>{% endif %}
 <div class="section">
+    <div class="section-head"><h2>Address in bundles</h2><span class="user-date">now <code>{{ hostview.host or "unknown" }}</code></span></div>
+    <div class="section-body">
+        <form class="add-form" data-host>
+            <label class="choice"><input type="radio" name="bundle_host" value="ip"{% if hostview.choice == "ip" %} checked{% endif %}{% if not hostview.options.ip %} disabled{% endif %}> IP address <code>{{ hostview.options.ip or "not known" }}</code></label>
+            <label class="choice"><input type="radio" name="bundle_host" value="hostname"{% if hostview.choice == "hostname" %} checked{% endif %}{% if not hostview.options.hostname %} disabled{% endif %}> DappNode host name <code>{{ hostview.options.hostname or "not known" }}</code></label>
+            <button class="btn" type="submit">Use this</button>
+        </form>
+        <p class="hint" id="host-msg" role="status"></p>
+        <p class="hint">Every bundle is made when it is opened, so the next one carries the address chosen here. <strong>A bundle already handed out keeps the address it was made with</strong> until you share a new one with that person. The IP is exact but a home connection's IP changes now and then, and then those bundles stop working. The host name follows the IP by itself (DappNode's dynamic DNS), so bundles keep working after a change, at the cost of a name that a censor can see and block. Neither choice changes what the servers do.</p>
+    </div>
+</div>
+
+<div class="section">
     <div class="section-head"><h2>Add users</h2></div>
     <div class="section-body">
         <form class="add-form" data-create>
@@ -35,7 +48,7 @@
         {% endfor %}
         </tbody>
     </table>
-    <div class="section-body"><p class="hint">Last seen comes from the metrics of each protocol. AmneziaWG gives an exact time (the latest handshake). sing-box and Xray give a count of connections and whether a user was active in the last five minutes; this page looks at both every half minute and notes when a count goes up. After the package restarts it shows <em>earlier</em> for a user who has connected before and not yet since. The Telegram proxy reports nothing per user. The dot means active in the last five minutes.</p></div>
+    <div class="section-body"><p class="hint">Last seen comes from the metrics of each protocol. AmneziaWG gives an exact time (the latest handshake). sing-box and Xray give a count of connections and whether a user was active in the last five minutes; this page looks at both every half minute and notes when a count goes up. The times are kept across a restart of the package (names and times only); <em>earlier</em> is a user who connected before this record began. The Telegram proxy reports nothing per user. The dot means active in the last five minutes.</p></div>
     {% else %}
     <div class="empty-msg">No users.</div>
     {% endif %}

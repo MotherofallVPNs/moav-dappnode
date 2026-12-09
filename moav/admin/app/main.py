@@ -1,7 +1,8 @@
 """The moav control plane's web UI and API (docs/DESIGN-control-plane.md).
 
-Login, the overview, the users and each user's bundle (phase 1), and creating,
-revoking and regenerating users (phase 2).
+Login, the overview, the users and each user's bundle (phase 1), creating,
+revoking and regenerating users (phase 2), and the status page, the password
+change, the choice of address for bundles and the reachability check (phase 3).
 
 Every route needs the admin password (HTTP Basic). Other packages on the
 DappNode network can reach this port, so there is no route without it. A browser
@@ -29,6 +30,9 @@ import auth
 import boot
 import bundles
 import lastseen
+import reach
+import rotate
+import settings
 import status
 import users
 from settings import public_host
@@ -46,11 +50,13 @@ state = {"reconcile_error": None}
 async def lifespan(_: FastAPI):
     state["reconcile_error"] = boot.boot()
     lastseen.start()
+    reach.start()
     yield
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 templates = Jinja2Templates(directory=str(BASE / "templates"))
+templates.env.filters["timeago"] = status.ago
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 # A bundle is a working credential, so nothing here is cached or framed.
@@ -106,6 +112,11 @@ def _page(request: Request, name: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(request, name, {"host": public_host(), **context})
 
 
+def _host_view() -> dict:
+    options = settings.host_options()
+    return {"choice": settings.bundle_host_choice(), "options": options, "host": public_host()}
+
+
 def _rows() -> list[dict]:
     """The users list: name, created, last seen, protocols. Never a credential."""
     lastseen.tracker.refresh()
@@ -124,12 +135,23 @@ def overview(request: Request):
     rows = _rows()
     return _page(request, "overview.html", snap=status.snapshot(), users=rows,
                  active_users=sum(1 for r in rows if r["active"]),
-                 error=state["reconcile_error"], active="overview")
+                 reach=reach.watcher.peek(), error=state["reconcile_error"], active="overview")
+
+
+@app.get("/status", response_class=HTMLResponse)
+def status_page(request: Request):
+    return _page(request, "status.html", snap=status.snapshot(), reach=reach.watcher.get(),
+                 error=state["reconcile_error"], active="status")
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    return _page(request, "settings.html", active="settings")
 
 
 @app.get("/users", response_class=HTMLResponse)
 def users_page(request: Request):
-    return _page(request, "users.html", users=_rows(), max_batch=users.MAX_BATCH,
+    return _page(request, "users.html", users=_rows(), max_batch=users.MAX_BATCH, hostview=_host_view(),
                  error=state["reconcile_error"], active="users")
 
 
@@ -190,6 +212,60 @@ def user_file(user_id: str, name: str):
 @app.get("/api/status")
 def api_status():
     return JSONResponse(status.snapshot())
+
+
+@app.get("/api/reachability")
+def api_reachability():
+    return JSONResponse(reach.watcher.get())
+
+
+@app.post("/api/reachability/check")
+async def api_reachability_check():
+    """Look again now, and send the summary to the package page if it changed."""
+    return JSONResponse(await run_in_threadpool(reach.watcher.check))
+
+
+@app.get("/api/settings")
+def api_settings():
+    view = _host_view()
+    return JSONResponse({"bundle_host": view["choice"], "options": view["options"], "host": view["host"]})
+
+
+@app.post("/api/settings")
+async def api_set_settings(request: Request):
+    """{"bundle_host": "ip"} or {"bundle_host": "hostname"}. Bundles are made when they are
+    opened, so the next one carries the new address; bundles already handed out do not change."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is JSON"}, status_code=400)
+    if not isinstance(body, dict) or not isinstance(body.get("bundle_host"), str):
+        return JSONResponse({"error": 'the body is {"bundle_host": "ip" or "hostname"}'}, status_code=400)
+    if body["bundle_host"] not in settings.BUNDLE_HOSTS:
+        return JSONResponse({"error": "the choice is ip or hostname"}, status_code=400)
+    try:
+        settings.set_bundle_host(body["bundle_host"])
+    except ValueError as error:  # DappNode gave no value for the choice
+        return JSONResponse({"error": str(error)}, status_code=409)
+    view = _host_view()
+    return JSONResponse({"bundle_host": view["choice"], "host": view["host"]})
+
+
+@app.post("/api/admin/password")
+async def api_password(request: Request):
+    """{"current": "<the password in use>"}. The server makes the new one and returns it, once."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is JSON"}, status_code=400)
+    current = body.get("current") if isinstance(body, dict) else None
+    if not isinstance(current, str) or not current:
+        return JSONResponse({"error": "the current password is needed"}, status_code=400)
+    client = request.client.host if request.client else "?"
+    if not await run_in_threadpool(checker.check, client, current):
+        return JSONResponse({"error": "that is not the current password"}, status_code=403)
+    password, sent = await run_in_threadpool(rotate.rotate)
+    return JSONResponse({"password": password, "package_page_updated": sent})
 
 
 @app.get("/api/users")

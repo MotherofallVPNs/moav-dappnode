@@ -93,16 +93,18 @@ class Checker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._failures: dict[str, list[float]] = {}
-        self._cache: tuple[float, str] | None = None
+        self._cache: tuple[tuple[int, int], str] | None = None
 
     def _stored(self) -> str | None:
         try:
-            mtime = HASH_FILE.stat().st_mtime
+            stamp = HASH_FILE.stat()
         except FileNotFoundError:
             self._cache = None
             return None
-        if self._cache is None or self._cache[0] != mtime:
-            self._cache = (mtime, HASH_FILE.read_text())
+        # A rotation replaces the file: a new inode, and a new time.
+        key = (stamp.st_mtime_ns, stamp.st_ino)
+        if self._cache is None or self._cache[0] != key:
+            self._cache = (key, HASH_FILE.read_text())
         return self._cache[1]
 
     def blocked(self, client: str) -> bool:

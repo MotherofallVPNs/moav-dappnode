@@ -91,8 +91,8 @@ RUN grep -q 'AWG_CONFIG_DIR="/configs/amneziawg"' /app/lib/amneziawg.sh && \
 # volume takes the ownership of the directory it is mounted on. /outputs is a
 # link into /dev/shm: a bundle is written there for the second it takes to read
 # it back, and never reaches a volume or the image layer. /dev/shm is memory.
-RUN mkdir -p /state /configs && \
-    chown 2000:2000 /state /configs && \
+RUN mkdir -p /state /configs /var/lib/moav-status && \
+    chown 2000:2000 /state /configs /var/lib/moav-status && \
     chmod 700 /state && chmod 755 /configs && \
     ln -s /dev/shm/outputs /outputs
 

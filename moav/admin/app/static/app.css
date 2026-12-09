@@ -22,6 +22,9 @@ summary { cursor: pointer; display: flex; justify-content: space-between; align-
 .add-form input[type=number] { width: 5rem; }
 .tag { display: inline-block; font-size: 0.68rem; background: var(--surface2); border-radius: 3px; padding: 0.05rem 0.35rem; margin: 0 0.25rem 0.2rem 0; }
 .dl-link.danger { margin-left: 0.75rem; color: #e5534b; }
-#form-msg:empty { display: none; }
+[hidden] { display: none !important; }
+.choice { flex-direction: row !important; align-items: center; gap: 0.4rem !important; font-size: 0.8rem !important; color: var(--text) !important; }
+#form-msg:empty, #host-msg:empty { display: none; }
+#host-msg.error { color: #e5534b; }
 #form-msg.error { color: #e5534b; }
 .btn-red { background: #e5534b; border-color: #e5534b; color: #fff; }

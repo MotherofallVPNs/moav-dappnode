@@ -40,7 +40,7 @@ It is the same bundle a MoaV server writes, rendered by MoaV's own scripts from 
 - **AmneziaWG over wstunnel**: a second `.conf`, named with `-aws` before the extension, whose endpoint is `127.0.0.1:51820`, and `...-aws-command.txt`, the `wstunnel client` command that goes with it. Run the command, then bring the `-aws` config up.
 - **`README.html`**: the user's own instructions, with their links in it.
 
-Only the protocols that are switched on appear. Every file is rendered when you ask for it and held in memory; the package stores no bundle. The host in them is the node's public address.
+Only the protocols that are switched on appear. Every file is rendered when you ask for it and held in memory; the package stores no bundle. The host in them is the node's public IP, or its DappNode host name (`<hash>.dyndns.dappnode.io`) if you choose that under **Users**, **Address in bundles**. A choice applies to the next bundle you open, not to ones already handed out: those keep the address they were made with until you share a new bundle. The host name follows your IP when it changes; the IP does not.
 
 A bundle is a working credential. Hand it over the way you would a password ([Sharing bundles safely](https://moav.sh/docs/OPSEC/#sharing-bundles-safely)). **Regenerating a user's credentials makes their old bundle stop working**: anything already handed out, on any device, has to be replaced by the new one. The same is true after changing the Reality target or the Telegram front domain in the setup, which change what a bundle says.
 
@@ -68,8 +68,8 @@ App by app, for phones and desktops: the [Client Setup Guide](https://moav.sh/do
 
 ## If nothing connects
 
-- **Is the service running a config?** A protocol that is switched off in the package's settings has no config, so its service idles and its port is closed; the service's log says so. The admin page's overview shows each protocol as listening or not.
-- **Is the port reachable from outside?** The node needs a public IP address and the ports forwarded, by UPnP or by hand ([INSTALL.md, "Ports"](INSTALL.md#ports)). Behind carrier-grade NAT nothing can connect.
+- **Is the service running a config?** A protocol that is switched off in the package's settings has no config, so its service idles and its port is closed; the service's log says so. The admin page's **Status** page shows, per protocol, whether it is configured, listening and serving, and why the package last restarted it.
+- **Is the port reachable from outside?** The node needs a public IP address and the ports forwarded, by UPnP or by hand ([INSTALL.md, "Ports"](INSTALL.md#ports)). The **Status** page checks each port and says which to forward. Behind carrier-grade NAT nothing can connect; the page says when it looks like that.
 - **Telegram says the proxy is unavailable.** The `tg://proxy` link carries the node's address and port 993; look at the `moav-telemt` log (it says when there is no config and idles) and at `telemt_api_up` and `telemt_api_gate_accepting` in DMS. The client's clock must be roughly right: telemt checks the timestamp the Fake-TLS handshake carries.
 - **AmneziaWG over wstunnel does not connect.** Check, in this order: that the `wstunnel client` is running and reports no error; that the path prefix is the one on the `configs` volume (a wrong or missing prefix gets an HTTP error, not a tunnel); that `-L` names `moav-awg.moav.public.dappnode:51821` exactly (anything else is refused); that port 8080/tcp is forwarded. The `moav-wstunnel` log shows warnings only, by design, and no client address.
 - **AmneziaWG connects and nothing loads.** The client and the server must carry the same obfuscation parameters ([AmneziaWG](https://moav.sh/docs/protocols/#amneziawg)). Also look at the `moav-awg` service's log: it warns at start when the host does not forward packets (`ip_forward`), and then clients connect and nothing is relayed.
