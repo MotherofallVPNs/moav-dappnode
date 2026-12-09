@@ -12,6 +12,7 @@
 #   3. idles until a config exists, instead of exiting and restart-looping
 #   4. empties /tmp, so that a restarted container scrubs its log again
 #   5. pins the Clash API to localhost, behind a secret made for this run
+#   6. pins the Reality inbound to the published port, 4443
 set -eu
 
 CONFIG_FILE="${CONFIG_FILE:?set in the image}"
@@ -66,7 +67,7 @@ fi
 # container idles; it cannot be told to idle while a config is present.
 if [ ! -s "$CONFIG_FILE" ]; then
     log "no config at ${CONFIG_FILE}: the control plane has not rendered one"
-    log "idling; nothing listens on 443, 8388 or 8389 until it does"
+    log "idling; nothing listens on 4443, 8388 or 8389 until it does"
     # PID 1 ignores SIGTERM without a handler, and `docker stop` would wait out
     # its timeout. Sleep in the background so the trap runs at once.
     trap 'exit 0' TERM INT
@@ -91,9 +92,17 @@ find /tmp -mindepth 1 -delete
 # MoaV's entrypoint reads CONFIG_FILE once, so it is given a copy with the Clash
 # API set as above, whatever the rendered config says about it. `configs` is
 # read-only here and is left alone.
+#
+# The Reality inbound listens on the port the package publishes, whatever the
+# rendered config says: host port == container port, and a package cannot learn
+# a remapped one. It is 4443 and not 443 because DappNode's HTTPS package holds
+# 443 (docs/DECISIONS.md, section 13). A Reality inbound is a VLESS inbound with
+# tls.reality.enabled.
+REALITY_PORT=4443
 PINNED_CONFIG=/tmp/sing-box-config.pinned.json
-if ! CLASH_LISTEN="$CLASH_LISTEN" CLASH_SECRET="$CLASH_SECRET" jq \
-    '.experimental.clash_api = {external_controller: env.CLASH_LISTEN, secret: env.CLASH_SECRET}' \
+if ! CLASH_LISTEN="$CLASH_LISTEN" CLASH_SECRET="$CLASH_SECRET" REALITY_PORT="$REALITY_PORT" jq \
+    '.experimental.clash_api = {external_controller: env.CLASH_LISTEN, secret: env.CLASH_SECRET}
+     | (.inbounds[]? | select(.type == "vless" and .tls.reality.enabled == true) | .listen_port) = (env.REALITY_PORT | tonumber)' \
     "$CONFIG_FILE" > "$PINNED_CONFIG"; then
     log "could not read ${CONFIG_FILE} as JSON; not starting"
     exit 1

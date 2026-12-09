@@ -8,7 +8,7 @@ What the `moav` package serves, and how a client connects to it.
 
 | Protocol | What it is | Port | Service | Client config | Checked on the test node |
 |---|---|---|---|---|---|
-| [Reality](https://moav.sh/docs/protocols/#reality-vless) | VLESS that looks like a TLS connection to another website | 443/tcp | `moav-singbox` | a `vless://` link | yes |
+| [Reality](https://moav.sh/docs/protocols/#reality-vless) | VLESS that looks like a TLS connection to another website | 4443/tcp | `moav-singbox` | a `vless://` link | yes |
 | [Shadowsocks-2022](https://moav.sh/docs/protocols/#shadowsocks-2022) | Shadowsocks with per-user keys (`2022-blake3-aes-128-gcm`) | 8388/tcp, 8388/udp | `moav-singbox` | an `ss://` link | yes, over TCP. UDP was not exercised |
 | [XHTTP](https://moav.sh/docs/protocols/#xhttp-vlessxhttpreality) | VLESS over XHTTP with Reality, served by Xray | 2096/tcp | `moav-xray` | a `vless://` link | yes |
 | [AmneziaWG](https://moav.sh/docs/protocols/#amneziawg) | WireGuard with its handshake and headers obfuscated | 51821/udp | `moav-awg` | a `.conf` file | yes |

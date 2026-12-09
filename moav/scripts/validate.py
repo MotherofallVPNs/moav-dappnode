@@ -23,7 +23,7 @@ MAIN_SERVICE = "moav-admin"
 # docs/ROADMAP.md, Phase 2, and docs/brief.md, B.3. Host port == container port.
 PORTS = {
     "moav-admin": [],
-    "moav-singbox": ["443:443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
+    "moav-singbox": ["4443:4443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
     "moav-xray": ["2096:2096/tcp"],
     "moav-awg": ["51821:51821/udp"],
     "moav-exporters": [],
@@ -58,6 +58,8 @@ PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
+# Reality's published port. Not 443: DappNode's HTTPS package holds it (docs/DECISIONS.md, section 13).
+REALITY_PORT = "4443"
 # Xray's stats API, the same rule. MoaV's Xray entrypoint queries this address
 # and publishes what it reads on the metrics volume.
 XRAY_API_LISTEN, XRAY_API_PORT = "127.0.0.1", "10085"
@@ -335,6 +337,13 @@ def check_dockerfiles(manifest, compose):
         "singbox: the entrypoint must start MoaV's sing-box exporter with this run's Clash API secret",
     )
     check(not re.search(r"^export CLASH_(SECRET|TOKEN)\b", code, re.M), "singbox: the Clash API secret must not be exported")
+    # The Reality inbound listens on the published port, whatever is rendered.
+    check(
+        re.search(rf"^REALITY_PORT={REALITY_PORT}$", code, re.M)
+        and PORTS["moav-singbox"][0] == f"{REALITY_PORT}:{REALITY_PORT}/tcp"
+        and 'select(.type == "vless" and .tls.reality.enabled == true) | .listen_port) = (env.REALITY_PORT | tonumber)' in code,
+        f"singbox: the entrypoint must pin the Reality inbound's listen_port to the published port, {REALITY_PORT}",
+    )
     for service in compose["services"]:
         check(
             not re.search(r"\bCLASH_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)),

@@ -48,7 +48,7 @@ The release files sit in the package root because DappNode only looks there. The
 | Service | Alias | What it runs | Published ports |
 |---|---|---|---|
 | `moav-admin` (main) | `moav-admin.moav.public.dappnode`, `moav.public.dappnode` | **Stub.** A static placeholder page on `:80` | none |
-| `moav-singbox` | `moav-singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
+| `moav-singbox` | `moav-singbox.moav.public.dappnode` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter beside it on `:9102` | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp |
 | `moav-xray` | `moav-xray.moav.public.dappnode` | Xray under MoaV's entrypoint: VLESS + XHTTP + Reality | 2096/tcp |
 | `moav-awg` | `moav-awg.moav.public.dappnode` | AmneziaWG (userspace `amneziawg-go`) under MoaV's entrypoint | 51821/udp |
 | `moav-exporters` | `moav-exporters.moav.public.dappnode` | MoaV's Xray exporter on `:9103` and its AmneziaWG exporter on `:9587` | none |
@@ -88,7 +88,7 @@ The traffic series are labelled by inbound. sing-box: `protocol="<type>/<tag>"`,
 
 The roadmap allows `NET_BIND_SERVICE` in Phase 2. It is not used, for two reasons that were checked on Docker 29:
 
-- Docker sets `net.ipv4.ip_unprivileged_port_start=0` inside a container's network namespace, so uid 2000 binds 443 and 80 with no capability.
+- Docker sets `net.ipv4.ip_unprivileged_port_start=0` inside a container's network namespace, so uid 2000 binds 4443 and 80 (and 443, were it published) with no capability.
 - For a non-root user Docker puts an added capability in the bounding set only. With `no-new-privileges` the process can never raise it, so `cap_add: NET_BIND_SERVICE` would have no effect.
 
 If a DappNode host turns out not to set that sysctl, the fallback is `cap_add: NET_BIND_SERVICE` plus a file capability on the two binaries, at the cost of `no-new-privileges` on those services.
@@ -161,7 +161,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-`docker compose up` publishes 443, 8388, 8389, 2096 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `moav-awg` needs `/dev/net/tun` on the host.
+`docker compose up` publishes 4443, 8388, 8389, 2096 and 51821/udp on the machine it runs on. Nothing listens on them while the stub is in place. `moav-awg` needs `/dev/net/tun` on the host.
 
 To run the data plane without the control plane, write a sing-box, an Xray and an AmneziaWG config to the `configs` volume by hand, as uid 2000, under the names in [CONTROL_PLANE.md](CONTROL_PLANE.md). That is how the checks below were made.
 
@@ -205,7 +205,7 @@ On Docker 29 (arm64).
 - `docker inspect` shows the intended user, `CapDrop: [ALL]`, no `CapAdd`, `no-new-privileges`, and the `deploy` limits as memory and CPU limits.
 - The shared volumes come out owned by uid 2000 whichever container is created first.
 - With hand-written configs on the `configs` volume:
-  - `moav-singbox` and `moav-xray` leave the gate within 10 seconds and start as uid 2000 with no effective capabilities. 443, 8388, 8389 and 2096 accept connections. Xray's stats API stays on localhost.
+  - `moav-singbox` and `moav-xray` leave the gate within 10 seconds and start as uid 2000 with no effective capabilities. 4443 (443 when this was first checked), 8388, 8389 and 2096 accept connections. Xray's stats API stays on localhost.
   - The egress rules are in both runtime configs.
   - Through a Shadowsocks-2022 client: a public site loads; the `moav-admin` service by IP, the same service by name, `127.0.0.1` and `169.254.169.254` are all refused.
   - The sing-box log on the `logs` volume carries user names and no destinations, and the exporter counts the connections per user from it.
@@ -222,7 +222,7 @@ DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public
 
 - The four images build natively for amd64. DAPPMANAGER's validation accepts the manifest, the compose and the wizard, and all four containers start and stay up.
 - `docker inspect` on the node shows uid 2000 (`nobody` for `moav-exporters`), `CapDrop: [ALL]`, no `CapAdd`, `no-new-privileges`, and the `deploy` limits as memory and CPU limits. The four volumes come up owned by uid 2000 and survive a reinstall.
-- `moav-singbox` binds 443 and `moav-admin` binds 80 as uid 2000 with no capability. `http://moav.public.dappnode` answers from another package's container; `moav-admin` publishes no port.
+- `moav-singbox` binds 4443 (443 when this was first checked) and `moav-admin` binds 80 as uid 2000 with no capability. `http://moav.public.dappnode` answers from another package's container; `moav-admin` publishes no port.
 - **Reality passes traffic.** The control plane is a stub, so the server config was written by hand: MoaV's template cut down to the `vless-reality-in` inbound, with a key pair, a short id and one user generated by `sing-box generate` on the node. The client side is what MoaV's `generate-user.sh` writes for a user.
   - A sing-box 1.14.6 client on another network, with a local SOCKS and HTTP port: `curl` through it reports the node's IP as the exit, and a direct `curl` reports the client's own.
   - moav-client 1.5.0 (`proxy-core` and its sing-box) with the same share link: the endpoint probes healthy and its SOCKS5 and HTTP ports exit from the node's IP. The dashboard itself was not looked at.
@@ -280,9 +280,9 @@ Observations about MoaV, not this package:
 
 - [x] DAPPMANAGER's own validation accepts the manifest, compose and wizard.
 - [ ] The disclaimer is shown as must-accept. The development install does not show it.
-- [x] 443 and 80 bind as uid 2000 with no capability.
-- [ ] The install fails cleanly when the HTTPS package already holds 443, and what the owner sees.
-- [ ] UPnP forwards 443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp and 51821/udp. The test node has a public IP and no UPnP; 443/tcp and 51821/udp are reachable from outside.
+- [x] 4443 and 80 bind as uid 2000 with no capability (443 was checked the same way).
+- [ ] What the owner sees when another package already holds a port this one publishes. Reality is on 4443 so as not to meet the HTTPS package on 443; the failure itself was not exercised.
+- [ ] UPnP forwards 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp and 51821/udp. The test node has a public IP and no UPnP; 443/tcp and 51821/udp are reachable from outside.
 - [x] Egress isolation over TCP against `my.dappnode`, other packages and both DappNode networks.
 - [ ] Egress isolation over UDP on sing-box, and against a LAN and a router. The test node has neither. Over UDP through AmneziaWG it holds against DappNode's resolver.
 - [x] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive a reinstall.
@@ -302,7 +302,7 @@ Marked `TODO(Shayan)` because they need a decision, not more code.
 - **TODO(Shayan): the control plane.** Everything in [CONTROL_PLANE.md](CONTROL_PLANE.md), starting with reuse or rewrite. Nothing else in this package can be finished before it.
 - **TODO(Shayan): UDP egress isolation against the capability ceiling.** sing-box routes a UDP session on its first packet; later packets can name any destination. MoaV closes that with an `iptables` filter in the container, which needs `NET_ADMIN`. The roadmap allows nothing beyond `NET_BIND_SERVICE` in this phase, so the filter is not installed, and MoaV's entrypoint logs a warning and carries on. DECISIONS, section 4, says the package does not ship without egress isolation. The choices are `NET_ADMIN` on `moav-singbox`, no UDP in Phase 2 (drop 8388/udp), or accepting the gap. Xray checks every packet and is not affected.
 - **The Xray access log: decided, waiting on a MoaV release.** At MoaV v2.5.2, the release this package pins, the log holds user, client address and destination for every XHTTP connection, on the `metrics` volume (see the observations above). The decision was a scrubber in MoaV's Xray entrypoint, as for sing-box, and it is done: [MotherofallVPNs/MoaV#404](https://github.com/MotherofallVPNs/MoaV/pull/404) counts each line per user, country and site inside the Xray container and scrubs it before it is written. This package takes it when `MOAV_VERSION` moves to a release that contains it; that bump also adds Python and the GeoIP mount to the `moav-xray` image and drops the exporter's read of the log. Until then [docs/PRIVACY.md](../docs/PRIVACY.md) describes the gap.
-- **TODO(Shayan): Reality on 443.** The brief's default, kept here. DappNode's HTTPS package holds 443, and on a node that has it this package's install fails and rolls back. Still open as Q7 in DECISIONS.
+- **Reality on 4443: resolved.** Decided by Shayan (DECISIONS, section 13). DappNode's HTTPS package holds 443, so Reality's published port is 4443, and `moav-singbox` pins the Reality inbound's `listen_port` to it in the runtime copy. The port can change in a later release, once the control plane can carry it into the client configs.
 - **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
 - **TODO(Shayan): GeoIP.** MoaV downloads a country database with a separate updater container. The brief says to fold that into the entrypoints. Not done: it is an unpinned download at start. Country panels show `XX` until it is decided.
 - **Service keys: resolved.** Every core service key starts with `moav-` (`moav-admin`, `moav-singbox`, `moav-xray`, `moav-awg`, `moav-exporters`), as in `moav-snowflake`: a service also gets a bare DNS name on DappNode's shared network, and a generic one could collide with another package's. The build directories keep their short names. `moav-exporters` still holds the Xray and AmneziaWG exporters; nothing forces the Xray one into `moav-xray`, because its stats API is already read there. The AmneziaWG one stays out of `moav-awg`, which is root with `NET_ADMIN`.

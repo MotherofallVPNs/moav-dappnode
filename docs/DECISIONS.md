@@ -121,6 +121,13 @@ Not choices so much as constraints DappNode imposes. Details and sources in [RES
 - **Never list a port range in compose.** One entry per port.
 - **Resource limits go in `deploy.resources.limits`.** `sysctls`, `read_only`, `tmpfs`, `mem_limit`, `cpus` and `init` are not allowed.
 
+## 13. Reality's port (was Q7)
+
+**Decided by Shayan: Reality listens on 4443/tcp by default.**
+
+- 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds 443, and a package that asks for 443 next to it fails to install.
+- The port is pinned in the sing-box entrypoint, so a rendered config cannot disagree with the published port. It can change in a later release, once the control plane can carry the port into the client configs.
+
 ## Consequences for the plan
 
 - Phases 0 to 4 are built **in a row**, without waiting for a gate between them.
@@ -139,4 +146,3 @@ With Shayan, from the brief (G.3). None of them block Phase 1.
 
 - Q2: target operator (diaspora home users or the wider DappNode community), which sets default user counts.
 - Q4: client bundles carry the node's dyndns hostname, the raw IP, or both.
-- Q7: Reality default port on DappNode (443 with a fallback, or a non-443 default).

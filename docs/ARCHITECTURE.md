@@ -9,7 +9,7 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 ```
                        internet
                           |
-      443, 8388, 8389     |  2096            51821/udp
+     4443, 8388, 8389     |  2096            51821/udp
         +-----------------+-----+--------------+
         v                       v              v
    +--------------+     +-----------+    +-----------+
@@ -33,14 +33,14 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 | Service | What it runs | Runs as | Published ports | Inside DappNode only |
 |---|---|---|---|---|
 | `moav-admin` (main service) | **Stub.** A static placeholder page. Meant to become the control plane: keys, users, configs, the admin page | uid 2000 | none | `:80`, as `http://moav.public.dappnode` |
-| `moav-singbox` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter runs beside it | uid 2000 | 443/tcp, 8388/tcp, 8388/udp, 8389/tcp | exporter on `:9102` |
+| `moav-singbox` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter runs beside it | uid 2000 | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp | exporter on `:9102` |
 | `moav-xray` | Xray under MoaV's entrypoint: VLESS over XHTTP with Reality | uid 2000 | 2096/tcp | none |
 | `moav-awg` | AmneziaWG, the userspace `amneziawg-go`, under MoaV's entrypoint | root, gid 2000 | 51821/udp | none |
 | `moav-exporters` | MoaV's Xray exporter and its AmneziaWG exporter | `nobody` (65534) | none | `:9103`, `:9587` |
 
 Each service is reachable inside DappNode's network as `<service>.moav.public.dappnode`, and every service also gets a bare name (`<service>`) on the network all packages share. That is why each service key starts with `moav-`: a bare `admin`, `xray` or `exporters` could collide with another package's service. The main service keeps the short alias `moav.public.dappnode`. The admin page is never published to the internet: every published port is forwarded by UPnP.
 
-Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. The reasons, and why 443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
+Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. The reasons, and why 4443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
 
 ### Volumes
 

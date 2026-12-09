@@ -12,14 +12,14 @@ How the `moav` package gets onto a DappNode today, and what its settings mean.
 | DAPPMANAGER | 0.2.128 or later for the development install (`packageInstallDev`) |
 | Architecture | amd64 or arm64. The test node is amd64; `moav-awg` has not run on an arm64 node |
 | Network | A public IP address. Behind carrier-grade NAT nobody can connect |
-| Free ports | 443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 51821/udp |
+| Free ports | 4443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 51821/udp |
 | Host | `/dev/net/tun`, for the `moav-awg` service |
 | Access | Root over SSH. On the node: `docker` with compose and buildx, `curl`, `python3` |
 | DMS | Optional. Without it the package runs the same and has no dashboards |
 
 The package was installed and checked on one test node: DappNode core with DAPPMANAGER 0.2.128 and DMS 2.0.3, Docker 29, amd64, a public IP address and no UPnP.
 
-**Port 443 and DappNode's HTTPS package.** That package holds 443. On a node that has it, this package cannot be installed as it stands: the install fails and DappNode rolls it back.
+**Reality is on 4443, not 443.** DappNode's HTTPS package holds 443, so the default is 4443, which that package does not use. 443 blends in best with ordinary HTTPS; the port can change in a later release, once the control plane can carry it into client configs. Nothing in this package listens on 443.
 
 ## Install on a node
 
@@ -69,7 +69,7 @@ What the development install does not do: it does not show the disclaimer, and i
 
 | Port | Protocol | Service |
 |---|---|---|
-| 443/tcp | Reality | `moav-singbox` |
+| 4443/tcp | Reality | `moav-singbox` |
 | 8388/tcp and 8388/udp | Shadowsocks-2022 | `moav-singbox` |
 | 8389/tcp | Snell | `moav-singbox` |
 | 2096/tcp | XHTTP | `moav-xray` |
@@ -87,7 +87,7 @@ DappNode forwards published ports through UPnP when the router supports it; othe
 
 | Field | Variable | Default | Accepts | Meaning |
 |---|---|---|---|---|
-| Reality | `ENABLE_REALITY` | `true` | `true`, `false` | Offer VLESS with Reality on 443/tcp |
+| Reality | `ENABLE_REALITY` | `true` | `true`, `false` | Offer VLESS with Reality on 4443/tcp |
 | XHTTP | `ENABLE_XHTTP` | `true` | `true`, `false` | Offer VLESS over XHTTP with Reality on 2096/tcp |
 | Shadowsocks-2022 | `ENABLE_SS` | `true` | `true`, `false` | Offer Shadowsocks-2022 on 8388, tcp and udp |
 | Snell | `ENABLE_SNELL` | `true` | `true`, `false` | Offer Snell v5 on 8389/tcp |

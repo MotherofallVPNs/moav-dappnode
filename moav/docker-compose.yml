@@ -6,7 +6,7 @@ services:
   moav-admin:
     build:
       context: admin
-    image: moav-admin.moav.public.dappnode.eth:0.1.5
+    image: moav-admin.moav.public.dappnode.eth:0.1.6
     restart: unless-stopped
     environment:
       ENABLE_REALITY: "true"
@@ -34,13 +34,13 @@ services:
       args:
         SINGBOX_VERSION: v1.14.6
         MOAV_VERSION: v2.5.2
-    image: moav-singbox.moav.public.dappnode.eth:0.1.5
+    image: moav-singbox.moav.public.dappnode.eth:0.1.6
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
       - logs:/var/log/sing-box
     ports:
-      - "443:443/tcp"
+      - "4443:4443/tcp"
       - "8388:8388/tcp"
       - "8388:8388/udp"
       - "8389:8389/tcp"
@@ -59,7 +59,7 @@ services:
       args:
         XRAY_VERSION: v26.11.9
         MOAV_VERSION: v2.5.2
-    image: moav-xray.moav.public.dappnode.eth:0.1.5
+    image: moav-xray.moav.public.dappnode.eth:0.1.6
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -84,7 +84,7 @@ services:
         AMNEZIAWG_GO_VERSION: v3.1.20261116
         AWGTOOLS_VERSION: v3.1.20260812
         MOAV_VERSION: v2.5.2
-    image: moav-awg.moav.public.dappnode.eth:0.1.5
+    image: moav-awg.moav.public.dappnode.eth:0.1.6
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -109,7 +109,7 @@ services:
       context: exporters
       args:
         MOAV_VERSION: v2.5.2
-    image: moav-exporters.moav.public.dappnode.eth:0.1.5
+    image: moav-exporters.moav.public.dappnode.eth:0.1.6
     restart: unless-stopped
     volumes:
       - metrics:/var/lib/moav-metrics:ro
