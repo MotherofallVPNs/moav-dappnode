@@ -2,9 +2,9 @@
 
 DappNode package `moav-conduit.public.dappnode.eth`: a [Psiphon Conduit](https://github.com/Psiphon-Inc/conduit) station with a client limit, a bandwidth limit, and DMS monitoring with lifetime totals. Phase 3 of [the roadmap](../docs/ROADMAP.md), built last.
 
-Conduit is a **donation relay**, like Snowflake and unlike the `moav` core package. It is not a user tunnel: there is no client config, no link and no invite. Psiphon app users, including people in Iran, are brokered to the station automatically through Psiphon's public pool as soon as it runs. Traffic goes on into the Psiphon network and does not exit from the operator's connection.
+Conduit is a **donation relay**, like Snowflake and unlike the `moav` core package. It is not a user tunnel: there is no client config, no link and no invite. Psiphon app users, including people in Iran, are brokered to the station automatically through Psiphon's public pool as soon as it runs. Traffic goes on into the Psiphon network and does not exit from the operator's connection. The operator can also claim the station in Psiphon's Ryve app and make Personal Pairing links for friends ([Ryve claim link](#ryve-claim-link)).
 
-**State: running on the test node (0.1.0). Joined the Psiphon network, and its metrics are queryable in DMS. See [Checked on the test node](#checked-on-the-test-node).**
+**State: running on the test node (0.1.1). Joined the Psiphon network, and its metrics are queryable in DMS. See [Checked on the test node](#checked-on-the-test-node).**
 
 ## Layout
 
@@ -19,7 +19,7 @@ moav-conduit/
 ├── conduit-grafana-dashboard.json     generated, do not edit by hand
 ├── relay/
 │   ├── Dockerfile
-│   └── dappnode-entrypoint.sh         validates the two settings, then runs conduit
+│   └── dappnode-entrypoint.sh         validates the two settings, publishes the Ryve claim link, runs conduit
 ├── exporter/
 │   ├── Dockerfile
 │   ├── main.py                        the cumulative exporter
@@ -65,6 +65,24 @@ It publishes, all under `moav_conduit_*`:
 | `moav_conduit_relay_reachable`, `_last_poll_timestamp_seconds`, `_exporter_up` | gauge | Exporter health. |
 
 The relay's own series (`conduit_*`, including the per-region ones) are scraped directly by DMS as well. The exporter does not copy them. The exporter is new for this package and lives here, not in MoaV. It follows the shape of MoaV's Snowflake exporter and could be moved upstream.
+
+## Ryve claim link
+
+Psiphon's Ryve app manages a station once it has claimed it with a deep link: `network.ryve.app://(app)/conduits?claim=<base64url of {"version":1,"data":{"key":"<private key>","name":"<name>"}}>`. MoaV prints this link at start (`scripts/conduit-entrypoint.sh`, `show_ryve_link`). A DappNode package has no terminal and no UI, so `relay/dappnode-entrypoint.sh` starts a background helper (the relay does not wait for it) that:
+
+1. waits up to 60 s for `/data/conduit_key.json` and reads `privateKeyBase64` with `grep` and `sed`, as MoaV does (no `jq`);
+2. builds the link, with the station name `MoaV Conduit on DappNode`, the same way MoaV does (`base64 | tr -d '\n' | tr '+/' '-_'`);
+3. runs `conduit ryve-claim -d /data -n <name>` for the QR code (the CLI asks a y/n question on stdin, answered with `y`) and prints one block to the container log: a banner, the link on a line of its own, and the QR code. The CLI's own "this will reveal your private key" prompt is dropped. If the CLI fails, the link alone is printed and the log says so;
+4. `chmod`s the `/data/ryve-claim-qr.png` the CLI wrote to 0600 (the helper also runs under `umask 077`);
+5. `data-send`s two keys to DAPPMANAGER, with up to six tries ten seconds apart, because DAPPMANAGER may not be listening yet at the first start: `ryve-claim-link` and `ryve-how-to` (one line of instructions). They show on the package's page in the admin UI.
+
+It runs at every start. The key is read, not changed: the CLI only reads `conduit_key.json`.
+
+**The link is the station's private key**, so it goes only where the node admin alone can read: the package's page (`data-send` is shown to the admin only) and the relay's log (the Logs tab). It is not in an environment variable, a metric, a label or `docker inspect`, and `scripts/validate.py` fails if the entrypoint prints the raw key, exports it, or runs a `wget` without `-q` (which would print the URL). A user is given a Personal Pairing link made inside Ryve, never this one. [docs/PRIVACY.md](../docs/PRIVACY.md) lists where it sits.
+
+`data-send` takes the value in the query string. A POST body (form-encoded or raw) is answered with HTTP 400 by DAPPMANAGER, so the value is percent-encoded in shell (`percent_encode` in the entrypoint) and sent in the query. The link is about 240 characters, under the 700 limit. It is on `wget`'s command line for a moment, which only processes inside the relay container can see.
+
+The helper is a child of the shell that then `exec`s Conduit, so when it finishes it is reaped by no one: one `<defunct>` entry stays in the relay container's process table until it stops. It holds no memory or file.
 
 ## Pins
 
@@ -115,7 +133,7 @@ Locally and offline: `scripts/validate.py` passes, `scripts/gen-dms-dashboard.py
 
 ## Checked on the test node
 
-Milestone 6. Installed with `scripts/dev-install.sh` on the DappNode test node (x86_64, Docker 29), next to the running `moav` core package, `moav-snowflake` and DMS 2.0.3, which were left alone. Package version 0.1.0; nothing needed changing after the first install, and the scrape targets were right from the start, so there was no version bump.
+Milestone 6, package version 0.1.0 (the Ryve claim link, 0.1.1, is below). Installed with `scripts/dev-install.sh` on the DappNode test node (x86_64, Docker 29), next to the running `moav` core package, `moav-snowflake` and DMS 2.0.3, which were left alone. Nothing needed changing after the first install, and the scrape targets were right from the start, so there was no version bump.
 
 - [x] **Relay up.** `conduit-relay` runs Conduit CLI `release-cli-2.1.0` (the latest release; no fallback was needed), built from the pinned inputs. Both containers have 0 restarts. The relay runs as uid 10001 and the exporter as `nobody`. `cap_drop: ALL` with no `cap_add` on both. Memory 256 MB and 0.5 CPU on the relay, 64 MB and 0.25 CPU on the exporter. One named volume each, no bind mounts, no published ports.
 - [x] **Joined the Psiphon network.** The log shows `inproxy proxy: running`, then `inproxy: selected broker`, then `Announcing: 50`, and `conduit_is_live` is 1.
@@ -126,7 +144,22 @@ Milestone 6. Installed with `scripts/dev-install.sh` on the DappNode test node (
 - [x] No logs of client addresses: the relay's verbose log holds no IP addresses.
 - [x] An amd64 build runs (the node is x86_64). The arm64 stage is checksummed like amd64 but was not built or run.
 
+### 0.1.1: the Ryve claim link
+
+Installed over 0.1.0 on the same node with `scripts/dev-install.sh moav-conduit`; `moav`, `moav-snowflake` and DMS were left alone.
+
+- [x] **Up, same identity.** `conduit-relay` and `conduit-exporter` run the 0.1.1 images with 0 restarts. `conduit_key.json` is untouched (mode 0600, same modification time and SHA-256 before and after), and the Proxy ID the Conduit CLI prints is the same before and after (compared as a hash, not read out).
+- [x] **On the package page.** DAPPMANAGER's `packageGet` lists `ryve-claim-link` (244 characters) and `ryve-how-to` among the data the package sent. The link matches `network.ryve.app://(app)/conduits?claim=` plus a base64url tail (204 characters). The value on the page is byte-identical to the one in the log, and decodes to `{"version":1,"data":{"key":...,"name":"MoaV Conduit on DappNode"}}` with the key the key file holds.
+- [x] **In the Logs tab.** The banner, the link on its own line, and the QR code (the CLI's `Station Name` and `Proxy ID` lines come with it). The private-key prompt is not there.
+- [x] **The raw key is nowhere else.** 0 hits for `privateKeyBase64`'s value in the relay's log, the exporter's log, `docker inspect` of both containers, the relay's `/metrics`, the exporter's `/metrics`, and the relay's process environment and command line.
+- [x] **The PNG is 0600** (it was 0644 from an earlier test run; the helper's `chmod` fixed it) and owned by the relay's user.
+- [x] **DMS and Conduit.** Both DMS targets (`conduit-relay`, `conduit-cumulative`) are `up`, `conduit_is_live` is 1, and the station is announcing for 50 clients.
+- [x] **First start on an empty volume, and `data-send` unreachable.** The 0.1.1 image, run with a throwaway volume and `--network none` (so it could not join Psiphon): the helper waited for the new key, printed the banner, the link and the QR, left the PNG and the key file at 0600, and, with no DAPPMANAGER to answer, logged a warning after its retries while the relay kept running.
+- [x] **POST body.** A form body and a raw body to `data-send` both got HTTP 400; the query form is what the entrypoint uses.
+
 Not checked:
+
+- [ ] Scanning the QR code or opening the link in Ryve itself: no phone in the loop. The link has the shape and payload MoaV's has, and the QR is the CLI's own.
 
 - [ ] Lifetime totals across a real relay restart on the node. The reset handling is covered by the unit tests only; restarting the relay was left out to keep the 0-restart record clean.
 - [ ] The Grafana dashboard itself was not opened (Grafana asks for a login and no credentials were used). What was checked is that every series in its queries returns data in DMS.
