@@ -6,7 +6,7 @@ services:
   moav-admin:
     build:
       context: admin
-    image: moav-admin.moav.public.dappnode.eth:0.1.7
+    image: moav-admin.moav.public.dappnode.eth:0.1.10
     restart: unless-stopped
     environment:
       ENABLE_REALITY: "true"
@@ -16,6 +16,8 @@ services:
       ENABLE_AMNEZIAWG: "true"
       REALITY_TARGET: "dl.google.com:443"
       INITIAL_USERS: "1"
+      ENABLE_TELEMT: "true"
+      TELEMT_TLS_DOMAIN: "dl.google.com"
     volumes:
       - state:/state
       - configs:/configs
@@ -34,7 +36,7 @@ services:
       args:
         SINGBOX_VERSION: v1.14.6
         MOAV_VERSION: v2.5.2
-    image: moav-singbox.moav.public.dappnode.eth:0.1.7
+    image: moav-singbox.moav.public.dappnode.eth:0.1.10
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -60,7 +62,7 @@ services:
       args:
         XRAY_VERSION: v26.11.9
         MOAV_VERSION: v2.5.2
-    image: moav-xray.moav.public.dappnode.eth:0.1.7
+    image: moav-xray.moav.public.dappnode.eth:0.1.10
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -76,6 +78,31 @@ services:
         limits:
           cpus: "0.5"
           memory: 256M
+  # Telegram MTProxy. NET_BIND_SERVICE is the roadmap's allowance; 993 is open to
+  # uid 2000 without it (README, "Capabilities").
+  moav-telemt:
+    build:
+      context: telemt
+      args:
+        TELEMT_VERSION: 3.5.17
+        MOAV_VERSION: v2.5.2
+    image: moav-telemt.moav.public.dappnode.eth:0.1.10
+    restart: unless-stopped
+    volumes:
+      - configs:/configs:ro
+    ports:
+      - "993:993/tcp"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192M
   # The one service with a capability: a tun device and the forwarding rules
   # need NET_ADMIN, and Docker gives an added capability to root only.
   moav-awg:
@@ -85,7 +112,7 @@ services:
         AMNEZIAWG_GO_VERSION: v3.1.20261116
         AWGTOOLS_VERSION: v3.1.20260812
         MOAV_VERSION: v2.5.2
-    image: moav-awg.moav.public.dappnode.eth:0.1.7
+    image: moav-awg.moav.public.dappnode.eth:0.1.10
     restart: unless-stopped
     volumes:
       - configs:/configs:ro
@@ -110,7 +137,7 @@ services:
       context: exporters
       args:
         MOAV_VERSION: v2.5.2
-    image: moav-exporters.moav.public.dappnode.eth:0.1.7
+    image: moav-exporters.moav.public.dappnode.eth:0.1.10
     restart: unless-stopped
     volumes:
       - metrics:/var/lib/moav-metrics:ro

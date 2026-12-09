@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive the DMS dashboards from MoaV's sing-box, Xray and AmneziaWG dashboards.
+"""Derive the DMS dashboards from MoaV's sing-box, Xray, AmneziaWG and telemt dashboards.
 
 MoaV stays the single source for the panels. This script fetches each MoaV
 dashboard at the release pinned in dappnode_package.json, checks its SHA-256,
@@ -45,6 +45,11 @@ DASHBOARDS = {
         "05c72919818c945ebb3df498646bf752c0d8a4f02c8b9e91a187a362447e1dbd",
         "amneziawg",
         "amneziawg-grafana-dashboard.json",
+    ),
+    "telemt.json": (
+        "e238dd77648cb816958f457335146abfb5e48f03d3ba146220cbfbe326455226",
+        "telemt",
+        "telemt-grafana-dashboard.json",
     ),
 }
 

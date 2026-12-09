@@ -27,14 +27,14 @@ People who use your MoaV server can reach the public internet and nothing else. 
 
 A name that resolves to one of these addresses is refused as well. Egress isolation is always on. This package has no setting to turn it off.
 
-**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability the `moav-singbox` service does not have. Until that is settled, treat UDP isolation through sing-box as weaker than TCP isolation. Xray (XHTTP) and AmneziaWG check every packet and are not affected.
+**One gap in this version.** For UDP traffic through sing-box (Shadowsocks over UDP, for example), the block is checked when a UDP session opens. MoaV normally adds a second filter for every later packet, and that filter needs a capability the `moav-singbox` service does not have. Until that is settled, treat UDP isolation through sing-box as weaker than TCP isolation. Xray (XHTTP) and AmneziaWG check every packet and are not affected. Telegram MTProxy needs no such rules: a Telegram client cannot ask it for any address, only for Telegram's own servers.
 
 ## What "domainless" means
 
 This first release needs no domain name and no TLS certificate.
 
-- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), and AmneziaWG. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
-- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels. AmneziaWG over wstunnel and Telegram MTProxy come in a later version.
+- **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), Telegram MTProxy, and AmneziaWG. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
+- **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels. AmneziaWG over wstunnel comes in a later version.
 - **Clients connect to your home address.** If your ISP changes your IP address, the configurations you handed out may stop working until they are issued again.
 - **There is no fallback.** If a censor blocks your home IP address, no CDN or second route stands in front of it.
 - **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. Snowflake still can.
@@ -45,6 +45,7 @@ This first release needs no domain name and no TLS certificate.
 - **8388/tcp and 8388/udp**: Shadowsocks-2022, on `moav-singbox`
 - **8389/tcp**: Snell, on `moav-singbox`
 - **2096/tcp**: XHTTP, on the `moav-xray` service
+- **993/tcp**: Telegram MTProxy, on the `moav-telemt` service. Each user gets a `tg://proxy` link; it carries Telegram traffic only
 - **51821/udp**: AmneziaWG, on the `moav-awg` service
 
 - If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
@@ -63,16 +64,18 @@ In this version it is a placeholder. No password is asked for in the setup wizar
 Under the package's **Config** tab. In this release they are stored for the built-in setup and not yet applied.
 
 - **Reality, XHTTP, Shadowsocks-2022, Snell, AmneziaWG** (default on): which protocols to offer.
+- **Telegram MTProxy** (default on): the Telegram proxy on 993/tcp.
 - **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites.
+- **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates.
 - **Users to create** (default 1): users created at first start.
 
 ## Dashboards
 
-If you have the **DMS** package installed, three dashboards appear on their own within a minute:
+If you have the **DMS** package installed, four dashboards appear on their own within a minute:
 
 1. Open Grafana at `http://dms.dappnode`.
 2. Go to the folder **moav.public dashboards**.
-3. Open **MoaV - sing-box**, **MoaV - Xray (XHTTP)** or **MoaV - AmneziaWG**.
+3. Open **MoaV - sing-box**, **MoaV - Xray (XHTTP)**, **MoaV - AmneziaWG** or **MoaV - Telegram MTProxy**.
 
 They show connections, traffic and active users. Country panels show where people connect from for sing-box and Xray (the package downloads a free country database from db-ip.com once a month; nothing about your users is sent) and `XX` for AmneziaWG. The site-analytics panels stay empty: this version has no site analytics. Totals cover the time range you select, within DMS's history (15 days by default).
 

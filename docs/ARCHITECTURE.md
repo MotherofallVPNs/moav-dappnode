@@ -4,7 +4,7 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 
 ## One package, five services
 
-`moav.public.dappnode.eth` is one DappNode package, and a DappNode package is one compose project. It runs five containers: a controller, three protocol services and one exporter service. It needs no domain and no TLS certificate ("domainless"): every protocol in it either borrows the TLS identity of an existing website (Reality) or uses none.
+`moav.public.dappnode.eth` is one DappNode package, and a DappNode package is one compose project. It runs six containers: a controller, four protocol services and one exporter service. It needs no domain and no TLS certificate ("domainless"): every protocol in it either borrows the TLS identity of an existing website (Reality) or uses none.
 
 ```
                        internet
@@ -35,19 +35,20 @@ How the `moav` DappNode package is put together, as it is in this tree. The buil
 | `moav-admin` (main service) | **Stub.** A static placeholder page. Meant to become the control plane: keys, users, configs, the admin page | uid 2000 | none | `:80`, as `http://moav.public.dappnode` |
 | `moav-singbox` | sing-box under MoaV's entrypoint: Reality, Shadowsocks-2022, Snell. MoaV's sing-box exporter runs beside it | uid 2000 | 4443/tcp, 8388/tcp, 8388/udp, 8389/tcp | exporter on `:9102` |
 | `moav-xray` | Xray under MoaV's entrypoint: VLESS over XHTTP with Reality | uid 2000 | 2096/tcp | none |
+| `moav-telemt` | Telegram MTProxy (telemt, Fake-TLS) under MoaV's entrypoint. MoaV's telemt exporter runs beside it | uid 2000 | 993/tcp | exporter on `:9104` |
 | `moav-awg` | AmneziaWG, the userspace `amneziawg-go`, under MoaV's entrypoint | root, gid 2000 | 51821/udp | none |
 | `moav-exporters` | MoaV's Xray exporter and its AmneziaWG exporter | `nobody` (65534) | none | `:9103`, `:9587` |
 
 Each service is reachable inside DappNode's network as `<service>.moav.public.dappnode`, and every service also gets a bare name (`<service>`) on the network all packages share. That is why each service key starts with `moav-`: a bare `admin`, `xray` or `exporters` could collide with another package's service. The main service keeps the short alias `moav.public.dappnode`. The admin page is never published to the internet: every published port is forwarded by UPnP.
 
-Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. The reasons, and why 4443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
+Every service has `cap_drop: ALL` and `no-new-privileges`. `moav-awg` is the one exception to "no capabilities": it adds `NET_ADMIN` and the device `/dev/net/tun`, which a tunnel needs. `moav-telemt` adds `NET_BIND_SERVICE` and nothing else, the allowance the roadmap gives; it binds 993 without it. The reasons, and why 4443 and 80 bind without `NET_BIND_SERVICE`, are in [moav/README.md, "Capabilities"](../moav/README.md#capabilities).
 
 ### Volumes
 
 | Volume | Holds | Written by | Read by | In the backup |
 |---|---|---|---|---|
 | `state` | Keys and users (empty today) | `moav-admin` | `moav-admin` | yes |
-| `configs` | The server configs: `sing-box/config.json`, `xray/config.json`, `amneziawg/awg0.conf` | `moav-admin` (nothing writes it today) | `moav-singbox`, `moav-xray`, `moav-awg`, read-only | yes |
+| `configs` | The server configs: `sing-box/config.json`, `xray/config.json`, `telemt/config.toml`, `amneziawg/awg0.conf` | `moav-admin` (nothing writes it today) | `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-awg`, read-only | yes |
 | `logs` | sing-box's scrubbed log and its cache | `moav-singbox` | `moav-singbox` | no |
 | `metrics` | Xray's stats snapshots and access log | `moav-xray` | `moav-exporters`, read-only | no |
 | `awgmetrics` | AmneziaWG's filtered peer state and the peer names | `moav-awg` | `moav-exporters`, read-only | no |
@@ -68,10 +69,13 @@ What is pinned, whatever a rendered config says:
 
 | Service | Pinned | Why |
 |---|---|---|
-| all three | Egress isolation is on. It is not a setting | Users must not reach the owner's network |
+| `moav-singbox`, `moav-xray`, `moav-awg` | Egress isolation is on. It is not a setting | Users must not reach the owner's network |
 | `moav-singbox` | The Clash API listens on `127.0.0.1:9090`, behind a secret made at every start and never stored | The API lists every client address next to its destination |
 | `moav-singbox` | `/tmp` is emptied at every start | Otherwise a restart turns MoaV's log scrubbing off |
 | `moav-xray` | The stats API is `StatsService` alone, on `127.0.0.1:10085` | With more services the API can add users and inbounds |
+| `moav-telemt` | The listen port is 993 | The package publishes that port and no other |
+| `moav-telemt` | The API listens on `127.0.0.1:9091`, read-only, and the raw metrics on `127.0.0.1:9090` | The API lists users and can change the config unless it is read-only. The exporter that polls it runs in the container |
+| `moav-telemt` | `show = []`, `beobachten = false`: no `tg://proxy` link in the log, no per-address observation | telemt prints every user's link, secret included, at start, and by default keeps client addresses with TLS fingerprints for ten minutes |
 | `moav-awg` | `ListenPort = 51821`. `PostUp` and `PostDown` are never run | The package publishes that port and no other |
 | `moav-awg` | The state handed to the exporter is filtered | The full state carries client addresses and the obfuscation parameters |
 
@@ -81,16 +85,18 @@ People who use the server reach the public internet and nothing else. Private ra
 
 It was checked over TCP through all four protocols on the test node, and over UDP through AmneziaWG. One gap is known: UDP through sing-box ([Known limitations](../README.md#known-limitations)).
 
+**Telegram MTProxy has no such switch, and needs none.** MoaV's telemt entrypoint has no `EGRESS_ISOLATION`, and the rules are not installed there. A telemt client cannot name a destination: an MTProto connection carries a Telegram data-centre number, not an address, and telemt maps it to Telegram's own addresses. The one other place it dials is the front site named by the owner (`dl.google.com:443`), for connections that are not MTProxy. On the test node a live session showed exactly two peers in the container: the client and `149.154.167.51:443` (data centre 2). A plain TLS client that asked for the SNI `169.254.169.254` was answered with the front site's certificate, so the name a client sends does not choose the destination.
+
 ## Control plane status
 
 **The package-side control plane is not designed and not built.** [moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md) lists what is stubbed, nine requirements and nine open decisions. In short:
 
 | Part | State |
 |---|---|
-| `moav-singbox`, `moav-xray`, `moav-awg`: start on a config, with the pins above | Built, checked on the test node |
+| `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-awg`: start on a config, with the pins above | Built, checked on the test node |
 | Exporters, scrape targets, dashboards | Built, checked on the test node |
 | `moav-admin` service | **Stub.** One static page. No keys, no users, no configs |
-| Setup wizard | The seven values are stored as environment on `moav-admin`. **Nothing reads them** |
+| Setup wizard | The nine values are stored as environment on `moav-admin`. **Nothing reads them** |
 | Keys and secrets generated in the container | Not built |
 | Server configs rendered to `configs` | Not built |
 | Users: add, revoke, list, client bundles | Not built |
@@ -99,7 +105,7 @@ It was checked over TCP through all four protocols on the test node, and over UD
 | Admin page with a login | Not built |
 | Public address for the client configs | Not built. The manifest declares no `globalEnvs` |
 
-So, as shipped, no config is ever written, the three protocol services idle, and the package relays nothing. Every end-to-end check so far used server configs written to the `configs` volume by hand, with the keys, the user and the client config made outside the package.
+So, as shipped, no config is ever written, the four protocol services idle, and the package relays nothing. Every end-to-end check so far used server configs written to the `configs` volume by hand, with the keys, the user and the client config made outside the package.
 
 One decision in that file is taken and built: the sing-box exporter runs inside the `moav-singbox` container, so the Clash API never leaves localhost.
 
@@ -112,6 +118,7 @@ Nothing from MoaV is copied into this repo. The Dockerfiles fetch MoaV's entrypo
 | MoaV | v2.5.2 |
 | sing-box | v1.14.6 |
 | Xray-core | v26.11.9 |
+| telemt | 3.5.17 |
 | amneziawg-go | v3.1.20261116 |
 | amneziawg-tools | v3.1.20260812 |
 
@@ -120,7 +127,7 @@ How each is pinned, and how to bump one: [moav/README.md, "Pins"](../moav/README
 ## Not in the package
 
 - **WireGuard.** The package's tunnel is AmneziaWG only. It ships no WireGuard service, exporter, dashboard or toggle, and stays off 51820/udp, which belongs to DappNode's own WireGuard package. That package remains the owner's private way into the node.
-- **AmneziaWG over wstunnel and Telegram MTProxy.** Planned for the same package ([ROADMAP.md](ROADMAP.md), Phase 3). Not started.
+- **AmneziaWG over wstunnel.** Planned for the same package ([ROADMAP.md](ROADMAP.md), Phase 3). Not started.
 - **Anything that needs a domain or a certificate:** Trojan, Hysteria2, CDN-fronted connections, DNS tunnels. A later, separate design.
 - **Grafana and Prometheus.** Monitoring goes through DappNode's DMS package ([MONITORING.md](MONITORING.md)).
 
