@@ -1,6 +1,6 @@
 # Monitoring
 
-The `moav` package ships no Grafana and no Prometheus. It is monitored through DappNode's **DMS** package: the package ships three scrape targets and three dashboards as release files, and DMS picks them up. DMS is optional; without it the package runs the same.
+The `moav` package ships no Grafana and no Prometheus. It is monitored through DappNode's **DMS** package: the package ships four scrape targets and four dashboards as release files, and DMS picks them up. DMS is optional; without it the package runs the same.
 
 ## From a daemon to a panel
 
@@ -8,6 +8,7 @@ The `moav` package ships no Grafana and no Prometheus. It is monitored through D
 sing-box --Clash API, localhost--> exporter in `moav-singbox`  :9102 --+
 Xray --snapshots on `metrics`----> exporter in `moav-exporters` :9103 --+--> DMS Prometheus --> DMS Grafana
 awg --state on `awgmetrics`------> exporter in `moav-exporters` :9587 --+
+telemt --API, localhost----------> exporter in `moav-telemt`    :9104 --+
 ```
 
 Each exporter sits where it can read its data without a control API crossing the network.
@@ -17,6 +18,7 @@ Each exporter sits where it can read its data without a control API crossing the
 | `moav-singbox` (Reality, Shadowsocks-2022, Snell) | sing-box's Clash API on `127.0.0.1:9090`, polled every 15 seconds; user names from the scrubbed log | `moav-singbox`, beside sing-box | `moav-singbox.moav.public.dappnode:9102` | `singbox-users` |
 | `moav-xray` (XHTTP) | Xray's stats API, read inside `moav-xray` every 15 seconds and written as snapshot files to the `metrics` volume; the access log on the same volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9103` | `xray-users` |
 | `moav-awg` (AmneziaWG) | `awg show`, read inside `moav-awg` every 5 seconds and written, filtered, to the `awgmetrics` volume | `moav-exporters` | `moav-exporters.moav.public.dappnode:9587` | `amneziawg` |
+| `moav-telemt` (Telegram MTProxy) | telemt's API on `127.0.0.1:9091` (read-only), polled every 15 seconds | `moav-telemt`, beside telemt | `moav-telemt.moav.public.dappnode:9104` | `telemt-api` |
 
 The targets are in [moav/prometheus-targets.json](../moav/prometheus-targets.json). Every series also carries `package="moav.public.dappnode.eth"`. DMS scrapes every 10 seconds.
 
@@ -41,12 +43,15 @@ Per protocol:
 | `singbox_protocol_connections` | `protocol` | Connections per sing-box inbound |
 | `xray_inbound_upload_bytes`, `xray_inbound_download_bytes` | `inbound` | Bytes per Xray inbound |
 | `amneziawg_peer_transfer_rx_bytes`, `amneziawg_peer_transfer_tx_bytes` | `name`, `public_key`, `country` | Bytes from a peer (`rx`) and to a peer (`tx`) |
+| `telemt_api_octets_total` | none | Bytes relayed for all Telegram proxy clients, both directions. One figure for everyone: MoaV's exporter leaves the user names out |
+| `telemt_api_connections_current`, `telemt_api_up`, `telemt_api_gate_accepting` | none | Open client connections; whether the exporter reaches telemt's API; whether telemt takes connections |
 
 The label values that exist:
 
 - sing-box: `protocol="<type>/<tag>"`. `vless/vless-reality-in` is Reality and `shadowsocks/shadowsocks-in` is Shadowsocks-2022.
 - Xray: `inbound="<tag>"`. `vless-xhttp-reality` is XHTTP.
 - AmneziaWG has no inbounds. Its series are per peer, and `name` is the user.
+- Telegram MTProxy has one inbound and no per-user series. Its panels cover traffic, connections and the health of the links to Telegram. In MoaV's default direct mode (`use_middle_proxy = false`, as rendered) the middle-proxy pool panels read 0 and the data-centre round-trip series are empty.
 
 For example:
 
@@ -78,13 +83,14 @@ Things to know when reading them:
 
 ## Dashboards
 
-Three dashboards, in the package root because DappNode only looks there:
+Four dashboards, in the package root because DappNode only looks there:
 
 | File | Title in Grafana | uid in the file | uid after DMS imports it |
 |---|---|---|---|
 | [singbox-grafana-dashboard.json](../moav/singbox-grafana-dashboard.json) | MoaV - sing-box | `moav.public-singbox` | `moav-public-singbox` |
 | [xray-grafana-dashboard.json](../moav/xray-grafana-dashboard.json) | MoaV - Xray (XHTTP) | `moav.public-xray` | `moav-public-xray` |
 | [amneziawg-grafana-dashboard.json](../moav/amneziawg-grafana-dashboard.json) | MoaV - AmneziaWG | `moav.public-amneziawg` | `moav-public-amneziawg` |
+| [telemt-grafana-dashboard.json](../moav/telemt-grafana-dashboard.json) | MoaV - Telegram MTProxy | `moav.public-telemt` | `moav-public-telemt` |
 
 To open them: Grafana at `http://dms.dappnode`, folder **moav.public dashboards**.
 
@@ -100,7 +106,7 @@ DMS keeps one record per package, with the version it last imported. It reads `p
 - So whenever a target or a dashboard changes, raise the version: `dappnode_package.json` and the image tags in `docker-compose.yml`.
 - A real release always has a new version. This matters in the development loop.
 
-Seen on the test node: the sing-box target moved from `moav-exporters` to `moav-singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up.
+Seen on the test node: the sing-box target moved from `moav-exporters` to `moav-singbox`, and it stayed down until the version went from 0.1.0 to 0.1.1. The bump to 0.1.3 added the AmneziaWG target and dashboard, and DMS picked both up, as it did for the telemt target and dashboard at 0.1.8.
 
 ## Looking at Prometheus on the node
 
@@ -111,7 +117,7 @@ curl -s http://172.33.0.13:9090/api/v1/query \
   --data-urlencode 'query=up{package="moav.public.dappnode.eth"}'
 ```
 
-All three targets should report `1`.
+All four targets should report `1`.
 
 **Do not confuse it with `172.33.1.7`.** That is DAPPMANAGER: the service `dev-install.sh` talks to, and not a Prometheus.
 

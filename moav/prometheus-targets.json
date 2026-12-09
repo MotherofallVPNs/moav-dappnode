@@ -19,5 +19,12 @@
       "package": "moav.public.dappnode.eth"
     },
     "targets": ["moav-exporters.moav.public.dappnode:9587"]
+  },
+  {
+    "labels": {
+      "job": "telemt-api",
+      "package": "moav.public.dappnode.eth"
+    },
+    "targets": ["moav-telemt.moav.public.dappnode:9104"]
   }
 ]

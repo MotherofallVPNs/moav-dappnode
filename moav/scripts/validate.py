@@ -25,13 +25,16 @@ PORTS = {
     "moav-admin": [],
     "moav-singbox": ["4443:4443/tcp", "8388:8388/tcp", "8388:8388/udp", "8389:8389/tcp"],
     "moav-xray": ["2096:2096/tcp"],
+    "moav-telemt": ["993:993/tcp"],
     "moav-awg": ["51821:51821/udp"],
     "moav-exporters": [],
 }
 # docs/ROADMAP.md, Phase 2: nothing beyond NET_BIND_SERVICE. Phase 3 adds
-# NET_ADMIN and the tun device, for AmneziaWG and for nothing else.
+# NET_ADMIN and the tun device, for AmneziaWG and for nothing else. `moav-telemt`
+# is the one service that asks for NET_BIND_SERVICE; it binds 993 without it,
+# see README, "Capabilities".
 CAPABILITY_CEILING = {"NET_BIND_SERVICE"}
-CAP_ADD = {"moav-awg": ["NET_ADMIN"]}
+CAP_ADD = {"moav-awg": ["NET_ADMIN"], "moav-telemt": ["NET_BIND_SERVICE"]}
 DEVICES = {"moav-awg": ["/dev/net/tun:/dev/net/tun"]}
 # Who each service runs as. The Xray and AmneziaWG exporters run as nobody; the
 # sing-box exporter runs inside `singbox`, as that container's user. `awg` is
@@ -41,20 +44,29 @@ RUN_AS = {
     "moav-admin": "2000:2000",
     "moav-singbox": "2000:2000",
     "moav-xray": "2000:2000",
+    "moav-telemt": "2000:2000",
     "moav-awg": "0:2000",
     "moav-exporters": "65534:65534",
 }
 # Ports an image exposes on DappNode's network without publishing them on the
-# host: the admin page and the three exporters.
+# host: the admin page and the four exporters.
 INTERNAL_PORTS = {
     "moav-admin": {("80", "tcp")},
     "moav-singbox": {("9102", "tcp")},
     "moav-xray": set(),
+    "moav-telemt": {("9104", "tcp")},
     "moav-awg": set(),
     "moav-exporters": {("9103", "tcp"), ("9587", "tcp")},
 }
 # The services that read a config from the configs volume.
-PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
+PROTOCOL_SERVICES = ("moav-singbox", "moav-xray", "moav-telemt", "moav-awg")
+# The ones whose MoaV entrypoint has an EGRESS_ISOLATION switch, pinned on.
+# `moav-telemt` has none: a telemt client cannot name a destination (README,
+# "Capabilities").
+EGRESS_SERVICES = ("moav-singbox", "moav-xray", "moav-awg")
+# telemt's API and raw metrics: control endpoints, so localhost only (docs/
+# DECISIONS.md, section 12). The exporter that polls the API runs in `moav-telemt`.
+TELEMT_API_LISTEN, TELEMT_METRICS_LISTEN, TELEMT_PORT = "127.0.0.1:9091", "127.0.0.1:9090", "993"
 # The sing-box Clash API: a control API, so localhost only (docs/DECISIONS.md,
 # section 12). The exporter that polls it runs in the same container.
 CLASH_LISTEN = "127.0.0.1:9090"
@@ -305,7 +317,7 @@ def check_dockerfiles(manifest, compose):
             f"{service}: EXPOSE in the Dockerfile must be the compose ports plus {sorted(INTERNAL_PORTS[service])}",
         )
 
-    for service in PROTOCOL_SERVICES:
+    for service in EGRESS_SERVICES:
         entrypoint = (PKG / service.removeprefix("moav-") / "dappnode-entrypoint.sh").read_text()
         check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
 
@@ -402,6 +414,7 @@ def check_dockerfiles(manifest, compose):
     )
 
     check_awg(compose)
+    check_telemt(compose)
 
     # Each exporter where its data is: sing-box's with sing-box, Xray's and
     # AmneziaWG's reading what their containers publish on a volume.
@@ -416,6 +429,73 @@ def check_dockerfiles(manifest, compose):
         "services.moav-exporters: mounts metrics and awgmetrics read-only and geoip, which it writes, and nothing else",
     )
     check_geoip(compose)
+
+
+def check_telemt(compose):
+    """telemt: the config it reads, the two control endpoints, the exporter beside it."""
+    entrypoint = (PKG / "telemt" / "dappnode-entrypoint.sh").read_text()
+    code = re.sub(r"^\s*#.*$", "", entrypoint, flags=re.M)
+    image = re.sub(r"^#.*$", "", dockerfile(compose, "moav-telemt"), flags=re.M)
+
+    check(
+        re.search(r"^SOURCE_CONFIG=/configs/telemt/config\.toml$", code, re.M)
+        and re.search(r"^PINNED_CONFIG=/etc/telemt/config\.toml$", code, re.M),
+        "telemt: the entrypoint must read the configs volume and write the pinned copy where MoaV's entrypoint reads",
+    )
+    check(
+        "ln -s" not in image and re.search(r"mkdir -m 700 /etc/telemt\b", image),
+        "telemt: /etc/telemt must be the container's own directory, mode 700, not a link into configs",
+    )
+    # The API and the raw metrics stay on localhost, and the API read-only.
+    check(
+        re.search(rf"^API_LISTEN={re.escape(TELEMT_API_LISTEN)}$", code, re.M)
+        and re.search(rf"^METRICS_LISTEN={re.escape(TELEMT_METRICS_LISTEN)}$", code, re.M),
+        f"telemt: the entrypoint must fix the API at {TELEMT_API_LISTEN} and the raw metrics at {TELEMT_METRICS_LISTEN}",
+    )
+    check(
+        'print "listen = \\"" api "\\""' in code
+        and 'print "read_only = true"' in code
+        and 'print "metrics_listen = \\"" metrics "\\""' in code
+        and re.search(r"\(enabled\|listen\|whitelist\|read_only\|auth_header\)", code)
+        and re.search(r"\(port\|metrics_port\|metrics_listen\|metrics_whitelist\)", code)
+        and 'print "show = []"' in code
+        and 'print "beobachten = false"' in code
+        and 'table == "[general]" && /^[[:space:]]*beobachten[[:space:]]*=/' in code
+        and 'table == "[general.links]" && /^[[:space:]]*show[[:space:]]*=/' in code
+        and re.search(r"^/\^\[\[:space:\]\]\*show_link\[\[:space:\]\]\*=/ \{ next \}$", code, re.M),
+        "telemt: the entrypoint must overwrite the rendered config's API and metrics binds, make the API read-only, show no links in the log, and keep no per-address observation",
+    )
+    check(
+        re.search(rf'-v port="\$LISTEN_PORT"', code) and re.search(rf"^LISTEN_PORT={TELEMT_PORT}$", code, re.M)
+        and PORTS["moav-telemt"] == [f"{TELEMT_PORT}:{TELEMT_PORT}/tcp"],
+        "telemt: the entrypoint must pin the listen port to the published one",
+    )
+    check(
+        re.search(r'^export TELEMT_API_URL="http://\$\{API_LISTEN\}"$', code, re.M)
+        and re.search(r"^\s*python3 -u /app/exporter/main\.py", code, re.M),
+        "telemt: the entrypoint must start MoaV's telemt exporter on the address it pins the API to",
+    )
+    check(
+        re.search(r"^umask 077$", code, re.M)
+        and [code.find(s) for s in ("umask 077\n", '> "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n")]
+        == sorted(code.find(s) for s in ("umask 077\n", '> "$PINNED_CONFIG"', "\nexec /entrypoint.sh\n"))
+        and code.rstrip().endswith("exec /entrypoint.sh"),
+        "telemt: the entrypoint must set umask 077, write the pinned config, then run MoaV's entrypoint",
+    )
+    for needle, what in (
+        ("""grep -q '^CONFIG_FILE="/etc/telemt/config.toml"$' /entrypoint.sh""", "reading /etc/telemt/config.toml"),
+        ("""grep -q '^exec su-exec moav telemt "\\$CONFIG_FILE"$' /entrypoint.sh""", "ending in the one su-exec call"),
+    ):
+        check(needle in image, f"telemt: the build must fail if MoaV's entrypoint stops {what}")
+    check(
+        not re.search(r"\bTELEMT_\w+=", re.sub(r"^#.*$", "", dockerfile(compose, "moav-telemt"), flags=re.M).replace("TELEMT_VERSION", "")),
+        "telemt: no TELEMT_* in the image environment; the entrypoint owns the API address",
+    )
+    for service in compose["services"]:
+        check(
+            not any(key.startswith("TELEMT_API") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no TELEMT_API* in the compose environment",
+        )
 
 
 def check_geoip(compose):
@@ -560,9 +640,10 @@ def check_targets(targets, compose, manifest):
             ("singbox-users", (f"moav-singbox.{short}.dappnode:9102",)),
             ("xray-users", (f"moav-exporters.{short}.dappnode:9103",)),
             ("amneziawg", (f"moav-exporters.{short}.dappnode:9587",)),
+            ("telemt-api", (f"moav-telemt.{short}.dappnode:9104",)),
         },
-        "the Prometheus targets must be the sing-box exporter in singbox (:9102), and the Xray (:9103) and AmneziaWG "
-        "(:9587) exporters in exporters",
+        "the Prometheus targets must be the sing-box exporter in moav-singbox (:9102), the Xray (:9103) and AmneziaWG "
+        "(:9587) exporters in moav-exporters, and the telemt exporter in moav-telemt (:9104)",
     )
     for entry in targets:
         check(entry.get("labels", {}).get("job"), "every Prometheus target needs a job label")
