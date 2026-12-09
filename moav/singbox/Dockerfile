@@ -112,9 +112,10 @@ RUN grep -q '^RAW_LOG="/tmp/sing-box-raw.fifo"$' /entrypoint.sh && \
 # volume carries the same owner on that directory: `configs` (read-only here)
 # stays writable for the moav-admin service. `logs` is this container's alone: uid
 # 2000 writes the scrubbed log and the exporter reads it. `geoip` is mounted
-# read-only and written by the `moav-exporters` container, as `nobody`.
-RUN mkdir -p /configs /var/log/sing-box /geoip && \
-    chown 2000:2000 /configs /var/log/sing-box && \
+# read-only and written by the `moav-exporters` container, as `nobody`. `status`
+# holds the reason this service last stopped itself, for the admin status page.
+RUN mkdir -p /configs /var/log/sing-box /geoip /var/lib/moav-status && \
+    chown 2000:2000 /configs /var/log/sing-box /var/lib/moav-status && \
     chown 65534:65534 /geoip
 
 # Not in the compose environment, so none of these is offered as a setting.

@@ -74,9 +74,9 @@ RUN [ "$(grep -c 'setpriv' /entrypoint.sh)" = 4 ] && \
 # this container's own directory and holds a copy, written at every start. A
 # new named volume takes the owner of the directory it lands on, so `configs`
 # (read-only here) carries uid 2000 for the admin service.
-RUN mkdir -p /configs && \
+RUN mkdir -p /configs /var/lib/moav-status && \
     mkdir -m 700 /state /state/keys && \
-    chown 2000:2000 /configs /state /state/keys
+    chown 2000:2000 /configs /var/lib/moav-status /state /state/keys
 
 USER 2000:2000
 

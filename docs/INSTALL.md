@@ -62,12 +62,14 @@ What the development install does not do: it does not show the disclaimer, and i
 About a minute after the install, with nothing done by hand:
 
 - The package is listed under "My custom packages", with seven containers, all running.
-- On the package's page in the DappNode admin UI there are two values from the package: **`admin-url`**, and **`admin-password`** (shown once, on the first start; copy it). `moav-admin` made them and handed them over through DAPPMANAGER's `data-send`.
+- On the package's page in the DappNode admin UI there are values from the package: **`admin-url`**, **`admin-password`** (shown once, on the first start; copy it) and, after a minute, **`reachability`**. `moav-admin` made them and handed them over through DAPPMANAGER's `data-send`.
 - `http://moav.public.dappnode:8443` is the admin page. Every request needs that password; the browser asks for a user name as well, and any name will do. The page answers inside DappNode's network only: `moav-admin` publishes no port.
 - `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel` and `moav-awg` are listening on the ports below. They idled until `moav-admin` had rendered their configs, a few seconds into the start.
 - The admin page lists the users (`INITIAL_USERS` of them, named `user01`, `user02`, and so on) and gives each one's bundle: the `moav://` link and QR code, one link or file per protocol, the Telegram proxy link, and a client guide. Bundles are made when the page is opened and kept nowhere. The page also creates, revokes and regenerates users ([CONNECTING.md](CONNECTING.md#how-a-user-gets-a-config)). `INITIAL_USERS` is read at every start and can be raised later: the missing `user0N` are created, and a lower value removes nobody.
 - If DMS is installed, four dashboards appear in Grafana within about a minute ([MONITORING.md](MONITORING.md)).
 - The text DappNode shows the owner is [moav/getting-started.md](../moav/getting-started.md).
+
+**Change the password.** Admin page, **Settings**. The package makes the new one and replaces `admin-password` on the package page.
 
 **Lost password.** Delete `admin/password.hash` from the `state` volume (the package's File Manager tab), and restart the package: it makes a new password and sends it to the package page. While the file is gone the admin page refuses every request.
 
@@ -85,7 +87,9 @@ About a minute after the install, with nothing done by hand:
 | 8080/tcp | AmneziaWG over wstunnel | `moav-wstunnel` |
 | 51821/udp | AmneziaWG | `moav-awg` |
 
-DappNode forwards published ports through UPnP when the router supports it; otherwise forward them to the node by hand. UPnP forwarding of these ports has not been checked: the test node has none.
+DappNode forwards published ports through UPnP when the router supports it (the global `UPNP_AVAILABLE`); otherwise forward them to the node by hand. The test node is a server with a public address and no router, so a real UPnP forward has not been seen working.
+
+The admin page checks them: **Status**, "Reachable from outside?" connects to each port on the node's public address from inside the package and says per port whether it is reachable or has to be forwarded. It adds a CGNAT note when the public address is in `100.64.0.0/10` or no port answers, and says it cannot test when DappNode reports that the router does not loop traffic back (`NO_NAT_LOOPBACK`). A UDP port cannot be confirmed by a probe; it counts as reachable when nothing refuses it. A one-line summary goes to the package page as `reachability`.
 
 **Do not change the host ports in the package's Network tab.** A package cannot learn a remapped port, and the client configs would point at the wrong one.
 

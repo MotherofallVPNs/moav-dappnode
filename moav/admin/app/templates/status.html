@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %} · Status{% endblock %}
+{% macro mark(ok) %}<span class="dot {% if ok %}running{% else %}stopped{% endif %}"></span>{{ "yes" if ok else "no" }}{% endmacro %}
+{% block body %}
+{% if error %}<div class="banner banner-error"><span>{{ error }}</span></div>{% endif %}
+
+<div class="section">
+    <div class="section-head"><h2>Protocols</h2><span class="user-date">looked at {{ snap.at | int | timeago }}; reload to look again</span></div>
+    <table>
+        <thead><tr><th>Protocol</th><th>Port</th><th>Enabled</th><th>Configured</th><th>Listening</th><th>Serving</th><th>Last restart</th></tr></thead>
+        <tbody>
+        {% for p in snap.protocols %}
+            <tr>
+                <td class="user-name">{{ p.name }}</td>
+                <td class="user-date">{{ p.port }}/{{ p.proto }}</td>
+                <td><span class="svc-state">{{ mark(p.enabled) }}</span></td>
+                <td><span class="svc-state">{% if p.enabled %}{{ mark(p.configured) }}{% else %}<span class="user-date">-</span>{% endif %}</span></td>
+                <td><span class="svc-state">{% if p.enabled %}{{ mark(p.listening) }}{% else %}<span class="user-date">-</span>{% endif %}</span></td>
+                <td><span class="svc-state">{% if not p.enabled %}<span class="user-date">-</span>{% elif p.serving is none %}<span class="user-date">no exporter</span>{% else %}{{ mark(p.serving) }}{% endif %}</span></td>
+                <td class="user-date">{% if p.restart %}{{ p.restart.ago }}: {{ p.restart.reason }}{% else %}-{% endif %}</td>
+            </tr>
+            {% if p.note and p.enabled %}<tr><td></td><td colspan="6" class="user-date">{{ p.note }}</td></tr>{% endif %}
+        {% endfor %}
+        </tbody>
+    </table>
+    <div class="section-body"><p class="hint"><strong>Listening</strong>: the port takes a connection from inside this package (AmneziaWG is UDP: its interface is up). <strong>Serving</strong>: the protocol's metrics answer and the series for it exists. <strong>Last restart</strong>: why a service last stopped itself so that Docker started it on a new config; empty if it never did. A service that crashed is not listed here.</p></div>
+</div>
+
+{% if snap.awg.enabled %}
+<div class="section">
+    <div class="section-head"><h2>AmneziaWG peers</h2><span class="user-date">{{ snap.awg.peers|length }} peers, {{ snap.awg.with_handshake }} with a handshake</span></div>
+    <div class="section-body">
+        <p>
+            <span class="svc-state"><span class="dot {% if snap.awg.up %}running{% else %}stopped{% endif %}"></span>interface {{ "up" if snap.awg.up else "down" }}</span>
+            &nbsp;·&nbsp;
+            {% if snap.awg.ip_forward == 1 %}<span class="svc-state"><span class="dot running"></span>ip_forward is 1: traffic is forwarded</span>
+            {% elif snap.awg.ip_forward == 0 %}<span class="svc-state"><span class="dot stopped"></span>ip_forward is 0: clients connect and nothing is relayed. It is the host's setting; this package cannot change it.</span>
+            {% else %}<span class="user-date">ip_forward: not reported yet</span>{% endif %}
+        </p>
+    </div>
+    {% if snap.awg.peers %}
+    <table>
+        <thead><tr><th>Name</th><th>Last handshake</th><th>Transfer</th></tr></thead>
+        <tbody>
+        {% for peer in snap.awg.peers %}
+            <tr>
+                <td class="user-name">{{ peer.name }}</td>
+                <td class="user-date">{% if peer.handshake %}{{ peer.handshake }}{% else %}never{% endif %}</td>
+                <td class="user-date">{{ peer.transfer or "-" }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+    <div class="section-body"><p class="hint">From the interface state moav-awg publishes, which has no client address in it. A handshake is a client that connected; a tunnel with no traffic goes quiet and shows the last one.</p></div>
+</div>
+{% endif %}
+
+{% if snap.telemt %}
+<div class="section">
+    <div class="section-head"><h2>Telegram MTProxy</h2><span class="user-date">live, from its exporter</span></div>
+    <div class="section-body">
+        <div class="stats">
+            <div class="stat"><div class="stat-label">Connections now</div><div class="stat-val">{{ snap.telemt.connections if snap.telemt.connections is not none else "-" }}</div></div>
+            <div class="stat"><div class="stat-label">Accepting</div><div class="stat-val {% if snap.telemt.accepting %}ok{% endif %}">{{ "yes" if snap.telemt.accepting else ("no" if snap.telemt.accepting is not none else "-") }}</div></div>
+            <div class="stat"><div class="stat-label">Traffic since it started</div><div class="stat-val" style="font-size:0.95rem;">{{ snap.telemt.traffic or "-" }}</div></div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="section" id="reach">
+    <div class="section-head">
+        <h2>Reachable from outside?</h2>
+        <button class="btn" data-method="POST" data-url="/api/reachability/check" data-go="reload">Check again</button>
+    </div>
+    <div class="section-body">
+        <p class="hint" id="form-msg" role="status"></p>
+        {% if reach.cgnat %}
+        <div class="banner banner-error"><span><strong>This looks like carrier-grade NAT.</strong> {% if reach.ip and reach.ip.startswith("100.") %}The node's address is in the range providers use to share one public address between customers.{% else %}No published port answers from outside.{% endif %} Forwarding ports on your router cannot help while your provider shares the address. Ask the provider for a public address (many give one on request), or use the Snowflake and Conduit packages, which need no inbound connection.</span></div>
+        {% endif %}
+        {% if reach.loopback_blocked %}
+        <div class="banner banner-error"><span>DappNode says your router does not loop traffic back to the node's own public address, so this package cannot test its ports from inside. Test them from another network, for instance a phone on mobile data.</span></div>
+        {% endif %}
+        <p>
+            UPnP:
+            {% if reach.upnp is true %}<strong>available</strong>: DappNode asks your router to forward every port the package publishes.
+            {% elif reach.upnp is false %}<strong>not available</strong>: DappNode cannot forward ports for you. Forward the ports below on your router to this DappNode, then press Check again.
+            {% else %}<strong>unknown</strong>.{% endif %}
+        </p>
+        <p class="hint">Public address checked: <code>{{ reach.ip or "unknown" }}</code>. {{ reach.note }}</p>
+    </div>
+    <table>
+        <thead><tr><th>Port</th><th>Used by</th><th>From outside</th></tr></thead>
+        <tbody>
+        {% for p in reach.ports %}
+            <tr>
+                <td class="user-name">{{ p.port }}/{{ p.proto }}</td>
+                <td class="user-date">{{ p.names|join(", ") }}</td>
+                <td><span class="svc-state"><span class="dot {% if p.state == 'ok' %}running{% elif p.state == 'unknown' %}starting{% else %}stopped{% endif %}"></span>{{ p.text }}</span></td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    <div class="section-body"><p class="hint">Checked {{ reach.at | timeago }} by connecting to each port on the node's public address from inside the package, which takes the same way in as a client. A one-line summary is also on this package's page in the DappNode admin UI, as <code>reachability</code>. A UDP port cannot be confirmed this way: it counts as reachable when nothing refuses it.</p></div>
+</div>
+
+<div class="section">
+    <div class="section-head"><h2>Metrics</h2><span class="user-date">what DMS scrapes</span></div>
+    <div class="section-body">
+        <div class="svc-grid">
+        {% for e in snap.exporters %}
+            <div class="svc-card {% if e.up %}running{% else %}stopped{% endif %}">
+                <span class="dot {% if e.up %}running{% else %}stopped{% endif %}"></span>
+                <span class="svc-name">{{ e.name }}</span>
+                <span class="svc-port">:{{ e.port }}</span>
+            </div>
+        {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

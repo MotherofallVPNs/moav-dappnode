@@ -16,9 +16,9 @@ All of it is on the admin page, under **Users**. Every change makes the package 
 - **Add several at once.** Put a prefix in **Name** and a number in **How many** (up to 20): `team` and 3 make `team-1`, `team-2` and `team-3`, in one change. Doing it again continues the numbering.
 - **Revoke a person.** Next to a user, press **Revoke** and confirm. They are removed from every protocol at once and their bundle stops working. Their credentials are not deleted: they move to `revoked/` in the package's `state` volume, for your records, and nothing uses them. A name can be used again later; it then makes a new user.
 - **Give someone new credentials.** Open the user's bundle and press **Regenerate credentials**. Every secret of that user changes (Reality and XHTTP ID, Shadowsocks key, AmneziaWG key pair, Telegram secret), and **the bundle you gave them before stops working**: hand them the new one. Use it when a bundle may have leaked, or to cut off one device without touching anyone else.
-- **Last seen** in the list is when a user was last connected. It is exact for AmneziaWG. For sing-box and Xray it is noted by the page itself every half minute, and it starts again when the package restarts (shown as "earlier" until the user connects again). The Telegram proxy gives no per-user figure. Nothing about it is stored.
+- **Last seen** in the list is when a user was last connected. It is exact for AmneziaWG. For sing-box and Xray it is noted by the page itself every half minute, and kept (names and times only) so that it survives a restart of the package. The Telegram proxy gives no per-user figure.
 
-**If you lose the password:** open the package's **File Manager** tab, go to the `state` volume, and delete `admin/password.hash`. Then restart the package. It makes a new password and puts it on this page; until then the admin page refuses every request.
+To change the password, see [Changing the admin password](#changing-the-admin-password) below. **If you lose it:** open the package's **File Manager** tab, go to the `state` volume, and delete `admin/password.hash`. Then restart the package. It makes a new password and puts it on this page; until then the admin page refuses every request.
 
 MoaV turns your DappNode into a proxy server for people you choose. They connect to your node from a censored network and reach the open internet through it.
 
@@ -53,9 +53,9 @@ This package needs no domain name and no TLS certificate.
 
 - **Protocols:** Reality, Shadowsocks-2022 and Snell (on sing-box), XHTTP with Reality (on Xray), Telegram MTProxy, AmneziaWG, and AmneziaWG over wstunnel for networks that block UDP. Reality borrows the TLS identity of an existing website, which is why no certificate is needed. AmneziaWG is a WireGuard tunnel made harder to recognise, and needs none either.
 - **Not included:** anything that needs your own domain or certificate, such as Trojan, Hysteria2, CDN-fronted connections and DNS tunnels.
-- **Clients connect to your home address.** The bundles carry the address DappNode reports as your public IP. If your ISP changes it, the bundles you handed out stop working until you give people new ones from the admin page.
+- **Clients connect to your home address.** The bundles carry the address DappNode reports as your public IP, or its host name if you pick that on the Users page. If your ISP changes the IP and the bundle carries the IP, it stops working until you give people a new one; a bundle that carries the host name keeps working.
 - **There is no fallback.** If a censor blocks your home IP address, no CDN or second route stands in front of it.
-- **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. Snowflake still can.
+- **You need a public IP address.** Behind carrier-grade NAT nobody can connect to your node from outside, and this package cannot work. The Status page tells you when it looks like that. Snowflake still can.
 
 ## Ports
 
@@ -67,7 +67,7 @@ This package needs no domain name and no TLS certificate.
 - **8080/tcp**: AmneziaWG over wstunnel, on the `moav-wstunnel` service. It forwards to the AmneziaWG service and nowhere else; a user needs a small client program next to their AmneziaWG app
 - **51821/udp**: AmneziaWG, on the `moav-awg` service
 
-- If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand.
+- If your router supports UPnP, DappNode forwards them for you. If it does not, forward them to your DappNode by hand. The admin page's Status page checks each port from outside the container and says which are not reachable.
 - **Do not change the host ports in the package's Network tab.** The package cannot learn a remapped port, and the client configurations would point at the wrong one.
 - **AmneziaWG is not DappNode's WireGuard.** DappNode's own WireGuard package, on 51820/udp, stays your private way into the node. This package does not touch it and runs no WireGuard of its own. The `moav-awg` service is the one part of the package with a network permission (`NET_ADMIN`, shown at install): a tunnel needs it.
 - **Reality is on 4443, not 443.** Port 443 blends in best with ordinary HTTPS, but DappNode's HTTPS package holds it, and a package that asks for 443 next to it fails to install. So the default is 4443, and the bundles carry it.
@@ -78,7 +78,7 @@ This package needs no domain name and no TLS certificate.
 
 The password is made inside the package and shown on this page through DappNode's own hand-off. It is not in the setup wizard, on purpose: every package on a DappNode can read another package's settings. It is stored as a hash, never logged, and a few wrong tries in a minute lock the address out for a minute.
 
-The page shows which protocols are on and listening, the users with when they were last seen, and each user's bundle, and it creates, revokes and regenerates users. A change from a browser must come from the page itself: a request without the header `X-Moav-Admin: 1` is refused, so that another website cannot make your browser change users with the saved password.
+The page shows which protocols are on, listening and serving, the users with when they were last seen, and each user's bundle, and it creates, revokes and regenerates users. It also changes the admin password and the address the bundles carry. A change from a browser must come from the page itself: a request without the header `X-Moav-Admin: 1` is refused, so that another website cannot make your browser change users with the saved password.
 
 ## Settings
 
@@ -90,6 +90,25 @@ Under the package's **Config** tab. DappNode restarts `moav-admin` when you save
 - **Reality target** (default `dl.google.com:443`): the website Reality imitates. Avoid very well-known sites. Changing it changes the bundles: hand out new ones.
 - **Telegram proxy front domain** (default `dl.google.com`): the website the Telegram proxy imitates. Changing it changes the Telegram links.
 - **Users to create** (default 1): a first-start value that can be raised later. After you raise it and the package restarts, the missing `user01`, `user02` and so on up to the new number are created. Lowering it removes nobody, and a user you revoked is not made again. Add or remove people one at a time on the admin page.
+
+## Status: is it working, and can people reach it?
+
+The admin page's **Status** page shows, for each protocol: whether you switched it on, whether its config is in place, whether it is **listening** (the port takes a connection from inside the package), whether it is **serving** (its metrics answer), and, if the package stopped it to load a changed config, when and why. For AmneziaWG it lists the peers with their last handshake and traffic (never an address) and says whether the host forwards packets (`ip_forward`). For the Telegram proxy it shows the live connections. Reload the page to look again; it looks at most every ten seconds.
+
+**Can people reach it from outside?** The same page tries every published port on your node's public address and says, per port, *reachable from outside* or *not reachable: forward it on your router*. A one-line summary is also on this package's page in the DappNode admin UI, as **`reachability`**.
+
+- If your router has UPnP, DappNode forwards the ports for you. If **UPnP is not available**, forward the ports in the Ports list on this page to your DappNode by hand, then press **Check again**.
+- If no port is reachable at all, or your node's address starts with `100.64`-`100.127`, your internet provider probably shares one public address between many customers (**CGNAT**). Forwarding cannot help then. Ask the provider for a public address, or install Snowflake or Conduit instead, which need no inbound connection.
+- If your router does not loop traffic back to the node's own public address, the package cannot test from inside and says so; try a port from another network, such as a phone on mobile data.
+- A UDP port (Shadowsocks-2022 over UDP and AmneziaWG) cannot be confirmed by a probe: it counts as reachable when nothing refuses it.
+
+## Which address the bundles carry
+
+Under **Users**, **Address in bundles**: either your node's **IP address** (the default) or its **DappNode host name** (`<something>.dyndns.dappnode.io`, which DappNode's dynamic DNS keeps pointed at your IP). Pick the host name if your home IP changes: bundles keep working after a change. The cost is a name a censor can see and block. The next bundle you open carries the new choice; **a bundle you already handed out keeps the address it had** until you share a new one.
+
+## Changing the admin password
+
+Admin page, **Settings**, **Change the admin password**: type the current password and press the button. The package makes a new one (you do not choose it), shows it once and puts it on this page as `admin-password`. The old one stops working at once. The browser then asks for the new one.
 
 ## Dashboards
 

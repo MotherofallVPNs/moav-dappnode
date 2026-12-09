@@ -8,7 +8,7 @@ The phased plan from [brief.md](brief.md) section G.2, adjusted for [DECISIONS.m
 |---|---|---|
 | 0 | Egress isolation in MoaV | Done, in MoaV core (`scripts/lib/egress-isolation.sh`) |
 | 1 | `moav-snowflake` | Done: built, installed on a test node, relaying, in DMS |
-| 2 | `moav` domainless MVP | Services done and verified (Reality, Shadowsocks-2022, Snell, XHTTP, Telegram MTProxy, AmneziaWG, AmneziaWG over wstunnel). **Control plane phases 1 and 2 built** (0.4.0): a fresh install relays with no hand-written config, and the owner creates, revokes and regenerates users and opens their bundles in the admin page. Phase 3 (status page, password rotation, IP or host name, UPnP and CGNAT warning) is next ([../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md)) |
+| 2 | `moav` domainless MVP | Services done and verified (Reality, Shadowsocks-2022, Snell, XHTTP, Telegram MTProxy, AmneziaWG, AmneziaWG over wstunnel). **Control plane built, all three phases** (0.5.0): a fresh install relays with no hand-written config, and the owner creates, revokes and regenerates users, opens their bundles, sees the status of every protocol, changes the admin password, picks IP or host name for bundles and gets a reachability warning, in the admin page ([../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md)) |
 | 3 | AmneziaWG, `moav-conduit`, wstunnel, Telegram MTProxy, notifications | AmneziaWG, Telegram MTProxy (`moav-telemt`) and the wstunnel server for AmneziaWG (`moav-wstunnel`) done (in `moav`), `moav-conduit` done. **Not started**: AmneziaWG-over-wstunnel client bundles (package-side), `notifications.yaml` |
 | 4 | Publish | **Not started**: registry, signing key, store listing, moav.sh docs page. Needs DappNode's answers below |
 
