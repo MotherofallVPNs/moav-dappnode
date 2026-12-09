@@ -306,6 +306,29 @@ Since the GeoIP database was shipped (0.1.7):
 - **Update and refresh.** A restart of `moav-exporters` in the same month downloads nothing ("the database is current"). With the stamp set back a month, a restart downloaded the file, the exporters restarted to load it, and the sing-box exporter restarted by itself within 12 seconds. The file's inode changed (rename).
 - **Fail soft.** In a container with no network: a stale stamp keeps the old file (same checksum) and exits 1; an empty volume ends with no file and `XX`; nothing crashes. 0 container restarts.
 
+Since Telegram MTProxy was added (0.1.8, `moav-telemt` on 993/tcp):
+
+- **A Fake-TLS client reaches Telegram through it.** A hand-made client (Fake-TLS hello with the front domain, then the obfuscated2 transport to data centre 2, then one unencrypted `req_pq_multi`) got a `resPQ` with the same nonce back, from another network. The Telegram app itself was not tried.
+- **Where it exits.** During a session the container's connections were two: the client, and `149.154.167.51:443` (data centre 2). The data centre's view of the source address cannot be observed from here, so "exits from the node's address" is shown by the connection table and not by an echo service. A plain TLS client asking for the SNI `169.254.169.254` was answered with the front site's real certificate: the name a client sends does not choose where telemt connects.
+- **Pins.** The runtime copy has port 993, the API on `127.0.0.1:9091` read-only, raw metrics on `127.0.0.1:9090`, `show = []` and `beobachten = false`, whatever the rendered config says. The log holds no `tg://proxy` link and no client address after sessions.
+- **DMS.** The `telemt-api` target is up and the dashboard `moav-public-telemt` is imported. `telemt_api_up`, `telemt_api_octets_total` and `telemt_api_connections_current` are queryable. The data-centre round-trip and middle-proxy panels stay empty in direct mode.
+- **Capabilities.** `CapAdd: [NET_BIND_SERVICE]`, `CapDrop: [ALL]`, uid 2000, `no-new-privileges`. As described under [Capabilities](#capabilities), the capability does nothing for that uid; 993 binds without it.
+
+Since AmneziaWG over wstunnel was added (0.1.12, `moav-wstunnel` on 8080/tcp):
+
+- **The tunnel passes traffic.** The AmneziaWG client, with its endpoint on a local UDP port and `wstunnel client -L udp://127.0.0.1:<port>:moav-awg.moav.public.dappnode:51821 --http-upgrade-path-prefix <secret> ws://<node>:8080`, from another network: the handshake completes, and `curl` through the tunnel reports the node's address.
+- **Only one destination.** With the right secret, a request for DAPPMANAGER (`172.33.1.7:80`), `moav-admin:80` or `1.1.1.1:443` is refused, and so is the right destination with a wrong secret or none. The client logs an error and no connection is made in each case.
+- **Isolation holds through the tunnel.** From inside the tunnel, DappNode's resolver (a UDP query to its `dncore` address) and the node's private address get no answer, and a public resolver answers. The same probes run from inside the `moav-awg` container itself, with no filter in between, do reach DappNode's resolver: so the silence is the egress rules and not an unreachable target. Over TCP, the node's private and gateway addresses and the container's own addresses are refused or silent, as for a direct AmneziaWG client.
+- **Privacy and rights.** The container logs at `warn` and holds no client address after sessions. It has no capability (empty effective, permitted and bounding sets), uid 2000, and mounts `configs` read-only.
+- DMS has no wstunnel target, by design; the tunnelled user's traffic shows in the `amneziawg` series.
+
+Final regression (0.2.0, installed over 0.1.12, volumes kept):
+
+- Seven containers up under the new names, **0 restarts**, `CapAdd` only on `moav-awg` (`NET_ADMIN`) and `moav-telemt` (`NET_BIND_SERVICE`), `CapDrop: [ALL]` on all.
+- Reality (4443), XHTTP (2096), AmneziaWG (51821/udp), AmneziaWG over wstunnel (8080) each exit at the node's address (the clients' own address is different). The Telegram client got its `resPQ` from DC2 through 993 in 0.06 s. Nothing listens on 443 (connection refused from outside), and the host listens on 4443, 8388, 8389, 2096, 993 and 8080.
+- GeoIP: the `geoip` volume holds the month's file, writable from `moav-exporters` and read-only in `moav-singbox` (a write there fails). With a client connection held open across a poll, `singbox_connections_by_country{country="PT"}` and `xray_connections_by_country{country="PT"}` are queryable in DMS (the country of the test client's address).
+- DMS: all four targets (`singbox-users`, `xray-users`, `amneziawg`, `telemt-api`) are up under the new names; the four dashboards are imported.
+
 Not exercised: Snell on the node; UDP on sing-box and Xray, including 8388/udp (the Shadowsocks client multiplexes over TCP); IPv6 inside the AmneziaWG tunnel (the config is IPv4 only); more than one AmneziaWG peer, and a peer added while `moav-awg` runs; `moav-awg` on an arm64 node; an upload with `dappnodesdk` and an install from its hash; the moav-client dashboard.
 
 Observations about MoaV, not this package:
@@ -324,12 +347,13 @@ Observations about MoaV, not this package:
 - [ ] The disclaimer is shown as must-accept. The development install does not show it.
 - [x] 4443 and 80 bind as uid 2000 with no capability (443 was checked the same way).
 - [ ] What the owner sees when another package already holds a port this one publishes. Reality is on 4443 so as not to meet the HTTPS package on 443; the failure itself was not exercised.
-- [ ] UPnP forwards 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp and 51821/udp. The test node has a public IP and no UPnP; 443/tcp and 51821/udp are reachable from outside.
+- [ ] UPnP forwards 4443/tcp, 8388/tcp+udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp and 51821/udp. The test node has a public IP and no UPnP; all of them are reachable from outside.
 - [x] Egress isolation over TCP against `my.dappnode`, other packages and both DappNode networks.
 - [ ] Egress isolation over UDP on sing-box, and against a LAN and a router. The test node has neither. Over UDP through AmneziaWG it holds against DappNode's resolver.
 - [x] The named volumes come up owned by uid 2000 under DAPPMANAGER's container creation order, and survive a reinstall.
 - [ ] Backup and restore of `state` and `configs` as uid 2000.
-- [x] DMS imports the three dashboards as `moav-public-singbox`, `moav-public-xray` and `moav-public-amneziawg`, and the three targets are up.
+- [x] DMS imports the four dashboards as `moav-public-singbox`, `moav-public-xray`, `moav-public-amneziawg` and `moav-public-telemt`, and the four targets are up.
+- [ ] Telegram MTProxy with the Telegram app itself (a hand-made client was used).
 - [x] DAPPMANAGER accepts `cap_add: NET_ADMIN` and the `/dev/net/tun` device on `moav-awg`, and the tunnel forwards with that capability alone.
 - [x] `deploy.resources.limits` shows up in `docker inspect`.
 - [x] `http://moav.public.dappnode` reaches the main service from inside DappNode's network, and `moav-admin` publishes no port. Not tried over the owner's VPN.
@@ -347,7 +371,7 @@ Marked `TODO(Shayan)` because they need a decision, not more code.
 - **Reality on 4443: resolved.** Decided by Shayan (DECISIONS, section 13). DappNode's HTTPS package holds 443, so Reality's published port is 4443, and `moav-singbox` pins the Reality inbound's `listen_port` to it in the runtime copy. The port can change in a later release, once the control plane can carry it into the client configs.
 - **TODO(Shayan): lifetime totals.** DECISIONS, section 6, says the exporters carry lifetime counters on a named volume. MoaV's sing-box and Xray exporters keep their counters in memory, unlike its Snowflake exporter, and both dashboards only use range queries. Persisting them is either a change in MoaV core or a new package-side layer.
 - **GeoIP: resolved.** The `moav-exporters` container downloads DB-IP's country database into the `geoip` volume at every start and once a month, so country labels are real instead of `XX`. See [Metrics](#metrics). What is left open: the database is a monthly download from db-ip.com, unpinned by nature, with no checksum to compare against.
-- **Service keys: resolved.** Every core service key starts with `moav-` (`moav-admin`, `moav-singbox`, `moav-xray`, `moav-awg`, `moav-exporters`), as in `moav-snowflake`: a service also gets a bare DNS name on DappNode's shared network, and a generic one could collide with another package's. The build directories keep their short names. `moav-exporters` still holds the Xray and AmneziaWG exporters; nothing forces the Xray one into `moav-xray`, because its stats API is already read there. The AmneziaWG one stays out of `moav-awg`, which is root with `NET_ADMIN`.
+- **Service keys: resolved.** Every core service key starts with `moav-` (`moav-admin`, `moav-singbox`, `moav-xray`, `moav-telemt`, `moav-wstunnel`, `moav-awg`, `moav-exporters`), as in `moav-snowflake`: a service also gets a bare DNS name on DappNode's shared network, and a generic one could collide with another package's. The build directories keep their short names. `moav-exporters` still holds the Xray and AmneziaWG exporters; nothing forces the Xray one into `moav-xray`, because its stats API is already read there. The AmneziaWG one stays out of `moav-awg`, which is root with `NET_ADMIN`.
 - **TODO(Shayan): wizard defaults.** One user at first start (MoaV's default) and a wizard maximum of 10, which is this scaffold's number. Depends on the target operator (DECISIONS, still open, Q2).
 - **TODO(Shayan): the `setpriv` shim.** A switch in MoaV's sing-box entrypoint to skip the privilege drop would remove it. That is a core change and needs sign-off.
 - **TODO(Shayan): author contact, minimum DappNode version.** As in `moav-snowflake`: no email in `author` (DappNode's format is `Name <email> (github url)`), and `0.3.28` as the version the research was done against. The licence is settled: MIT, with the LICENSE file at the repo root.
