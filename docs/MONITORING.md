@@ -69,7 +69,7 @@ Per user and overall:
 
 Things to know when reading them:
 
-- **Country is always `XX`.** The package ships no GeoIP database.
+- **Country comes from a local GeoIP database, and AmneziaWG has none.** sing-box and Xray series (`singbox_connections_by_country`, `xray_connections_by_country` and the `*_active_users_by_country` gauges) carry the country of the client's address, from DB-IP's free country database. The `moav-exporters` container downloads it from `download.db-ip.com` when it starts with none and once a month after that, and the exporters load the new file by restarting (their country totals restart at 0, which Prometheus reads as a counter reset). Nothing about users is sent: it is a download of a public file. The AmneziaWG exporter reports `XX`, because the state `moav-awg` publishes leaves the client address out on purpose ([PRIVACY.md](PRIVACY.md)). If the download has never worked, every country is `XX`.
 - **The AmneziaWG byte counters move in steps.** The exporter reads them from `awg show`, which prints three significant digits.
 - **sing-box traffic is sampled.** The exporter polls open connections every 15 seconds, so a connection that opens and closes between two polls is missing from the per-protocol series.
 - **A multiplexed client counts as sessions.** MoaV's Shadowsocks-2022 client config turns multiplexing on, and sing-box logs a stream without the user name. `singbox_user_connections` then counts sessions, not requests.
@@ -90,7 +90,7 @@ To open them: Grafana at `http://dms.dappnode`, folder **moav.public dashboards*
 
 They are MoaV's own dashboards with two changes: the datasource points at DMS's Prometheus, and the uid carries the package's short name. **Do not edit them by hand.** `moav/scripts/gen-dms-dashboards.py` generates them from MoaV at the pinned release, and `--check` fails when a committed file differs.
 
-What the panels mean is described for MoaV's own stack in [MoaV Monitoring Stack](https://moav.sh/docs/MONITORING/). That page is about a MoaV server that runs its own Grafana and Prometheus; its setup, ports and commands do not apply here. Two panel groups stay empty or flat in this package: the country panels (no GeoIP) and the sing-box site-analytics row (not shipped).
+What the panels mean is described for MoaV's own stack in [MoaV Monitoring Stack](https://moav.sh/docs/MONITORING/). That page is about a MoaV server that runs its own Grafana and Prometheus; its setup, ports and commands do not apply here. Two panel groups stay empty or flat in this package: the AmneziaWG country panels (always `XX`) and the sing-box site-analytics row (not shipped).
 
 ## DMS reads targets again only on a version change
 

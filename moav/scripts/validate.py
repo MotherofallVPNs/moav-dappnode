@@ -286,7 +286,11 @@ def check_dockerfiles(manifest, compose):
             if "https://" in add:
                 check(re.search(r"--checksum=sha256:[a-f0-9]{64}", add), f"{service}: a remote ADD has no --checksum")
         check(not re.search(r"\b(curl|wget)\b", re.sub(r"^#.*$", "", text, flags=re.M)), f"{service}: download with ADD --checksum, not curl or wget")
-        check(not re.search(r"^\s*(RUN .*)?pip3? install", text, re.M), f"{service}: no unpinned pip installs")
+        for install in re.findall(r"^\s*(?:RUN )?(pip3? install.*)$", text, re.M):
+            check(
+                "--require-hashes" in install and "--only-binary=:all:" in install,
+                f"{service}: a pip install must pin by hash (--require-hashes --only-binary=:all:)",
+            )
 
         users = re.findall(r"^USER (\S+)$", text, re.M)
         check(users and users[-1] == RUN_AS[service], f"{service}: the image must end as USER {RUN_AS[service]}")
@@ -408,8 +412,38 @@ def check_dockerfiles(manifest, compose):
     )
     check(
         mounts(compose["services"]["moav-exporters"])
-        == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True)},
-        "services.exporters: mounts the metrics and awgmetrics volumes, read-only, and nothing else",
+        == {"/var/lib/moav-metrics": ("metrics", True), AWG_EXPORTER_DIR: ("awgmetrics", True), "/geoip": ("geoip", False)},
+        "services.moav-exporters: mounts metrics and awgmetrics read-only and geoip, which it writes, and nothing else",
+    )
+    check_geoip(compose)
+
+
+def check_geoip(compose):
+    """GeoIP: one writer, `moav-exporters`; every exporter that looks up countries reads."""
+    check(mounts(compose["services"]["moav-singbox"]).get("/geoip") == ("geoip", True), "singbox: /geoip must be the geoip volume, read-only")
+    writers = [s for s, spec in compose["services"].items() if mounts(spec).get("/geoip") == ("geoip", False)]
+    check(writers == ["moav-exporters"], f"the geoip volume has one writer, moav-exporters; found {writers}")
+    for service in ("moav-singbox", "moav-exporters"):
+        check(
+            not any(key.startswith("GEOIP") for key in (compose["services"][service].get("environment") or {})),
+            f"services.{service}: no GEOIP_* in the compose environment; the database path is MoaV's default",
+        )
+        image = re.sub(r"^#.*$", "", dockerfile(compose, service), flags=re.M)
+        check(re.search(r"chown 65534:65534 /geoip\b", image), f"{service}: /geoip must be owned by nobody in the image, whichever container creates the volume")
+        check("import geoip, maxminddb" in image, f"{service}: the build must check that MoaV's geoip.py and maxminddb import")
+    entrypoint = re.sub(r"^\s*#.*$", "", (PKG / "exporters" / "entrypoint.sh").read_text(), flags=re.M)
+    check(
+        "GEOIP_DB=/geoip/dbip-country-lite.mmdb" in entrypoint and "python -u /app/geoip-update.py" in entrypoint,
+        "exporters: the entrypoint must run the GeoIP updater on MoaV's database path",
+    )
+    updater = (PKG / "exporters" / "geoip-update.py").read_text()
+    check(
+        "https://download.db-ip.com/free/dbip-country-lite-{}.mmdb.gz" in updater and "os.replace(TMP, DB)" in updater,
+        "exporters: the updater must fetch DB-IP's monthly file and replace the old one by rename",
+    )
+    check(
+        re.search(r"maxminddb==\S+ \\\n(\s+--hash=sha256:[a-f0-9]{64}( \\)?\n?)+", (PKG / "exporters" / "requirements.txt").read_text()),
+        "exporters: maxminddb must be pinned by hash in requirements.txt",
     )
 
 

@@ -51,11 +51,36 @@ fi
 # proxy down with it, and Prometheus shows the target as down meanwhile. After
 # the `exec` below this loop is a child of sing-box, like the helpers MoaV's
 # entrypoint leaves behind, and ends with the container.
+#
+# The exporter opens the GeoIP database once, when it starts. The `moav-exporters`
+# container writes that file (on the first start after an install, and once a
+# month) and replaces it by rename, so a new file is a new inode: the exporter
+# is started again when it changes, to load it. It is the one thing in this
+# container that needs the database, and a restart only resets its in-memory
+# totals, which Prometheus reads as a counter reset.
 (
+    GEOIP_DB=/geoip/dbip-country-lite.mmdb
+    geoip_id() { stat -c '%i %Y %s' "$GEOIP_DB" 2>/dev/null || echo none; }
     while true; do
-        CLASH_TOKEN="$CLASH_SECRET" python3 -u /app/singbox/main.py || true
-        log "the sing-box exporter exited; starting it again in 5 seconds"
-        sleep 5
+        GEOIP_SEEN="$(geoip_id)"
+        CLASH_TOKEN="$CLASH_SECRET" python3 -u /app/singbox/main.py &
+        EXPORTER_PID=$!
+        NEW_DB=""
+        while kill -0 "$EXPORTER_PID" 2>/dev/null; do
+            sleep 10
+            if [ "$(geoip_id)" != "$GEOIP_SEEN" ]; then
+                NEW_DB=1
+                kill "$EXPORTER_PID" 2>/dev/null || true
+                break
+            fi
+        done
+        wait "$EXPORTER_PID" || true
+        if [ -n "$NEW_DB" ]; then
+            log "the GeoIP database changed; started the sing-box exporter again to load it"
+        else
+            log "the sing-box exporter exited; starting it again in 5 seconds"
+            sleep 5
+        fi
     done
 ) &
 
