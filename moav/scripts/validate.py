@@ -258,6 +258,13 @@ def check_dockerfiles(manifest, compose):
     for service in ("singbox", "xray"):
         entrypoint = (PKG / service / "dappnode-entrypoint.sh").read_text()
         check(re.search(r"^export EGRESS_ISOLATION=on$", entrypoint, re.M), f"{service}: the entrypoint must pin EGRESS_ISOLATION=on")
+    # MoaV's sing-box entrypoint skips log scrubbing when its FIFO is left over
+    # from the previous run. DappNode has no tmpfs, so the entrypoint clears it.
+    entrypoint = (PKG / "singbox" / "dappnode-entrypoint.sh").read_text()
+    check(
+        re.search(r"^find /tmp -mindepth 1 -delete\n+exec /entrypoint\.sh$", entrypoint, re.M),
+        "singbox: the entrypoint must empty /tmp right before MoaV's entrypoint, or a restart logs destinations unscrubbed",
+    )
 
 
 def check_wizard(wizard, compose):

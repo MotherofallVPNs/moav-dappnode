@@ -9,6 +9,7 @@
 #
 #   1. idles until a config exists, instead of exiting and restart-looping
 #   2. pins egress isolation on
+#   3. empties /tmp, so that a restarted container scrubs its log again
 set -eu
 
 CONFIG_FILE="${CONFIG_FILE:?set in the image}"
@@ -40,5 +41,15 @@ if [ ! -s "$CONFIG_FILE" ]; then
     trap - TERM INT
     log "config found"
 fi
+
+# MoaV runs this container read-only with a tmpfs on /tmp, so /tmp is empty at
+# every start. DappNode accepts neither compose key, and a restart keeps the
+# container's own filesystem. MoaV's entrypoint makes its log FIFO with `mkfifo`
+# and takes a failure to mean "no scrubbing": with the FIFO of the previous run
+# still there, sing-box wrote the unscrubbed log, user names next to
+# destinations, straight to the `logs` volume. Seen on the test node after
+# `docker restart`. /tmp holds nothing but the last run's runtime copies, and
+# this user owns all of it; if it cannot be emptied, do not start.
+find /tmp -mindepth 1 -delete
 
 exec /entrypoint.sh
