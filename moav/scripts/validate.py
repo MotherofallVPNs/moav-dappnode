@@ -891,7 +891,7 @@ def check_control_plane(compose, manifest):
 
 
 def check_donation(compose, manifest, wizard_raw):
-    """0.6.0, MahsaNet donation (app/donate.py): the API key is a secret that only the UI writes,
+    """0.5.3, MahsaNet donation (app/donate.py): the API key is a secret that only the UI writes,
     and a donated user is rendered with Reality and XHTTP and nothing else."""
     # The key is never configuration: not in the compose file, the manifest or the wizard.
     for what, text in (("docker-compose.yml", (PKG / "docker-compose.yml").read_text()),
