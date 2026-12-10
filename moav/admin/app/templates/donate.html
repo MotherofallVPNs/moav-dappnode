@@ -5,19 +5,10 @@
 {% if ledger_error %}<div class="banner banner-error"><span>{{ ledger_error }}</span></div>{% endif %}
 
 <div class="section">
-    <div class="section-head"><h2>Ways to donate</h2></div>
+    <div class="section-head"><h2>Donate configs to MahsaNet</h2><span class="user-date">Reality and XHTTP</span></div>
     <div class="section-body">
-        <p>This node can help people in censored countries in three ways. Each one is opt-in and separate from your own users. The first, MahsaNet, is on this page; the other two are their own packages.</p>
-    </div>
-</div>
-
-<div class="section">
-    <div class="section-head"><h2>MahsaNet: donate configs</h2><span class="user-date">Reality and XHTTP</span></div>
-    <div class="section-body">
-        <p>MahsaNet (<a href="https://www.mahsaserver.com" target="_blank" rel="noopener noreferrer">mahsaserver.com</a>) keeps a pool of donated VPN configs for the Mahsa VPN app, which millions of people in Iran use. Donating gives it a few connection links to this server. The people who use them connect straight to your node and reach the internet from <strong>your home IP address</strong>.</p>
-        <div class="banner banner-error warn-box">
-            <span><strong>Before you donate.</strong> Strangers on the Mahsa network will leave to the internet through your home IP, so what they do looks like it came from you. Keep the count low: one or two users is plenty, and the more you give, the more traffic and the more of your address's reputation is used. You can take it all back at any time with <em>Withdraw</em> below: the configs are removed from MahsaNet and the users are revoked. The node's egress isolation still applies to them: they cannot reach your home network or this node, only the internet.</span>
-        </div>
+        <p><a href="https://www.mahsaserver.com" target="_blank" rel="noopener noreferrer">MahsaNet</a> is the pool of donated configs behind the Mahsa VPN app, used by millions of people in Iran. Donating gives it a few connection links to this server. <a href="https://moav.sh/docs/protocols/#mahsanet" target="_blank" rel="noopener noreferrer">More about it in the MoaV docs</a>.</p>
+        <p class="hint">Disclaimer: people using these configs reach the internet through this server's IP address, the same way your own users do. Egress isolation keeps them off your home network and this node. You can withdraw at any time.</p>
 
         {% if d and d.test_endpoint %}
         <div class="banner banner-error"><span>Test endpoint in use: this package is talking to <code>{{ d.test_endpoint }}</code>, not to MahsaNet (<code>MAHSANET_API_URL</code> is set). A key typed here goes there.</span></div>
@@ -33,7 +24,7 @@
             <button class="btn btn-green" type="submit">Check and save</button>
         </form>
         <p class="hint" id="key-msg" role="status"></p>
-        <p class="hint">Without a key the donate controls stay off. To get one, register at <a href="https://www.mahsaserver.com" target="_blank" rel="noopener noreferrer">mahsaserver.com</a> and create an API key in your account. The key is checked with MahsaNet, then kept in this package's private state (mode 0600, included in its backup). It is never put in an environment variable, a log or a page.</p>
+        <p class="hint">Create one in your account at <a href="https://www.mahsaserver.com" target="_blank" rel="noopener noreferrer">mahsaserver.com</a>. It is kept in this package's private state only.</p>
         {% endif %}
 
         {% if d %}
@@ -45,11 +36,12 @@
             {% endfor %}
             </fieldset>
             <label>Users <input name="count" type="number" min="1" max="{{ d.max_count }}" value="1" {% if not d.key.configured %}disabled{% endif %}></label>
+            <label>Config name prefix <input name="name_prefix" value="{{ d.name_prefix }}" maxlength="40" pattern="[A-Za-z0-9._-]*" autocomplete="off" spellcheck="false" size="16" placeholder="optional" {% if not d.key.configured %}disabled{% endif %}></label>
             <label>Link shown with the config <input name="ads_url" value="{{ d.ads_url }}" maxlength="200" autocomplete="off" spellcheck="false" size="28" {% if not d.key.configured %}disabled{% endif %}></label>
             <button class="btn btn-green" type="submit" {% if not d.key.configured %}disabled{% endif %}>Donate</button>
         </form>
         <p class="hint" id="donate-msg" role="status"></p>
-        <p class="hint">Each user is named <code>mahsa-01</code>, <code>mahsa-02</code> and so on and gets only the protocols ticked here: no Shadowsocks, no Snell, no AmneziaWG, no Telegram proxy. One link per user and protocol is sent to MahsaNet, one a second. The link shown with the config is the bare address MahsaNet displays beside it, with no <code>http://</code> and no <code>@</code>; the default is MoaV's channel. The server restarts its protocol services for a few seconds. <strong>The address in a donated link is the one chosen on the <a href="/users">Users page</a> when it was donated: changing that setting later does not re-donate</strong>, so if your IP changes, use Regenerate to give MahsaNet new links.</p>
+        <p class="hint">Users are named <code>mahsa-01</code>, <code>mahsa-02</code>… and get only the ticked protocols. The prefix goes in front of each config's name in the app. The protocol services restart for a few seconds.</p>
         {% endif %}
 
         <div id="job" {% if not (d and d.job) %}hidden{% endif %}{% if d and d.job and d.job.state == "running" %} data-running="1"{% endif %}>
@@ -79,7 +71,6 @@
                 <td class="user-date">{% if r.user != ns.last %}{{ r.last_seen }}{% endif %}</td>
                 <td style="text-align:right; white-space:nowrap">
                 {% if r.user != ns.last %}
-                    <button class="btn" data-job="/api/mahsanet/users/{{ r.user }}/regenerate" data-confirm="Regenerate {{ r.user }}? Its configs are deleted at MahsaNet, it gets new credentials and the new links are donated. Anyone using the old ones loses them.">Regenerate</button>
                     <button class="btn btn-red" data-job="/api/mahsanet/users/{{ r.user }}/withdraw" data-confirm="Withdraw {{ r.user }}? Its configs are deleted at MahsaNet and the user is revoked.">Withdraw</button>
                 {% endif %}
                 </td>
@@ -88,8 +79,7 @@
         {% endfor %}
         </tbody>
     </table>
-    <div class="section-body"><p class="hint" id="remote-msg" role="status"></p>
-    <p class="hint">"At MahsaNet" is what MahsaNet reports for each config (its first 100 are asked for): <em>active</em> or <em>inactive</em> are its own words; <em>not listed</em> means it is no longer in the list; <em>unknown</em> means MahsaNet could not be asked. Last seen is the user's, from this node's metrics. Withdraw works even when MahsaNet cannot be reached: the user is revoked here at once, and the configs are marked below and deleted at MahsaNet the next time this page is opened or when you press Retry.</p></div>
+    <div class="section-body"><p class="hint" id="remote-msg" role="status"></p></div>
     {% else %}
     <div class="empty-msg">No donated users.</div>
     {% endif %}
@@ -108,7 +98,7 @@
     </table>
     <div class="section-body">
         <p><button class="btn" data-job="/api/mahsanet/retry"{% if not d.key.configured %} disabled{% endif %}>Retry</button></p>
-        <p class="hint">These users are already revoked here, so the links no longer work; the configs only still sit in MahsaNet's list. {% if not d.key.configured %}A key is needed to delete them.{% endif %}</p>
+        <p class="hint">Already revoked here; these only still sit in MahsaNet's list.{% if not d.key.configured %} A key is needed to delete them.{% endif %}</p>
     </div>
 </div>
 {% endif %}
@@ -120,11 +110,11 @@
         <div class="cards">
             <div class="card">
                 <h3>Snowflake</h3>
-                <p>The <code>moav-snowflake</code> package runs a Tor Snowflake proxy: people in censored countries reach Tor through your connection, and it carries no configs and no users. Install it from the DappNode store; <a href="https://moav.sh/docs/protocols/#tor-snowflake" target="_blank" rel="noopener noreferrer">what it is on moav.sh</a>, and its Getting started tab on the package.</p>
+                <p>The <code>moav-snowflake</code> package runs a Tor Snowflake proxy: it lends your bandwidth, with no configs and no users. <a href="https://moav.sh/docs/protocols/#tor-snowflake" target="_blank" rel="noopener noreferrer">About Snowflake</a>.</p>
             </div>
             <div class="card">
                 <h3>Conduit</h3>
-                <p>The <code>moav-conduit</code> package runs a Psiphon Conduit relay: it lends your bandwidth to Psiphon's users, with nothing to hand out. Install it from the DappNode store; <a href="https://moav.sh/docs/protocols/#psiphon-conduit" target="_blank" rel="noopener noreferrer">what it is on moav.sh</a>, and its Getting started tab on the package.</p>
+                <p>The <code>moav-conduit</code> package runs a Psiphon Conduit relay: it lends your bandwidth to Psiphon's users. <a href="https://moav.sh/docs/protocols/#psiphon-conduit" target="_blank" rel="noopener noreferrer">About Conduit</a>.</p>
             </div>
         </div>
     </div>

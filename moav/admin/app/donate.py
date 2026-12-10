@@ -1,4 +1,4 @@
-"""Donating configs to MahsaNet: the API key, the ledger, and the four jobs.
+"""Donating configs to MahsaNet: the API key, the ledger, and the three jobs.
 
 The owner pastes a MahsaNet API key on the Donate page. For a donation the package
 makes dedicated users (`mahsa-01`...) that the render gives Reality and XHTTP and
@@ -10,7 +10,7 @@ Two files on `state/admin/`, both 0600, written by this module only:
 
     mahsanet.key    the API key. A secret: not in env, not in the wizard, not in a
                     log, a metric or a page (the page shows its last four characters).
-    mahsanet.json   the ledger: {"ads_url": ..., "configs": [{"user", "protocol",
+    mahsanet.json   the ledger: {"ads_url": ..., "name_prefix": ..., "configs": [{"user", "protocol",
                     "config_id", "donated_at", "host", and where MahsaNet did not
                     give both: "config_hash"; "to_delete": true}]}. User names,
                     MahsaNet's ids and times; no link, no credential.
@@ -32,6 +32,7 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import mahsanet
 import users
@@ -46,6 +47,9 @@ MAX_COUNT = 5
 PROTOCOL_NAMES = {"reality": "Reality", "xhttp": "XHTTP"}
 _LINK_FILES = {"reality": "reality.txt", "xhttp": "xhttp-vless.txt"}
 _ENV = {"reality": "ENABLE_REALITY", "xhttp": "ENABLE_XHTTP"}
+# The name prefix goes in front of the link's `#` label, which is the name MahsaNet and the
+# apps show for the config. Letters, digits, `.`, `_` and `-`, so the label stays readable.
+NAME_PREFIX_RE = re.compile(r"^[A-Za-z0-9._-]{0,40}$")
 
 _files = threading.Lock()  # the key file and the ledger: every change is a read and a write
 
@@ -149,6 +153,12 @@ def ads_url_used() -> str:
     return value if isinstance(value, str) and value else mahsanet.DEFAULT_ADS_URL
 
 
+def name_prefix_used() -> str:
+    with _files:
+        value = _load().get("name_prefix")
+    return value if isinstance(value, str) and NAME_PREFIX_RE.match(value) else ""
+
+
 def _same(row: dict, other: dict) -> bool:
     return all(row.get(k) == other.get(k) for k in ("user", "protocol", "config_id"))
 
@@ -161,12 +171,14 @@ def _update(change) -> None:
     _remote_cache["value"] = None  # what MahsaNet says is out of date once the ledger changes
 
 
-def record(row: dict, ads_url: str | None = None) -> None:
+def record(row: dict, ads_url: str | None = None, name_prefix: str | None = None) -> None:
     """Add a donated config. Raises if it could not be written."""
     def add(data):
         data["configs"].append(row)
         if ads_url:
             data["ads_url"] = ads_url
+        if name_prefix is not None:
+            data["name_prefix"] = name_prefix
     _update(add)
 
 
@@ -255,7 +267,7 @@ def protocol_choices() -> list[dict]:
     return [{"key": k, "name": n, "available": enabled(_ENV[k])} for k, n in PROTOCOL_NAMES.items()]
 
 
-def check_request(protocols, count, ads_url) -> tuple[list[str], int, str]:
+def check_request(protocols, count, ads_url, name_prefix="") -> tuple[list[str], int, str, str]:
     if not isinstance(protocols, list) or not all(isinstance(p, str) for p in protocols):
         raise DonateError(400, "choose Reality, XHTTP or both")
     chosen = [p for p in PROTOCOL_NAMES if p in protocols]
@@ -270,7 +282,18 @@ def check_request(protocols, count, ads_url) -> tuple[list[str], int, str]:
         ads = mahsanet.clean_ads_url(ads_url)
     except ValueError as error:
         raise DonateError(400, str(error)) from None
-    return chosen, count, ads
+    prefix = name_prefix.strip() if isinstance(name_prefix, str) else None
+    if prefix is None or not NAME_PREFIX_RE.match(prefix):
+        raise DonateError(400, "the name prefix is up to 40 letters, digits, dots, dashes or underscores")
+    return chosen, count, ads, prefix
+
+
+def with_prefix(link: str, prefix: str) -> str:
+    """The link with `prefix` in front of its `#` label (the config's name in the apps)."""
+    if not prefix:
+        return link
+    base, sep, label = link.partition("#")
+    return base + "#" + quote(prefix, safe="._-") + label if sep else link
 
 
 def _links_for(user_id: str, protocols: list[str]) -> dict[str, str]:
@@ -285,7 +308,7 @@ def _links_for(user_id: str, protocols: list[str]) -> dict[str, str]:
 
 
 def _post_links(say, client: Client, user_id: str, protocols: list[str], ads: str, host: str,
-                errors: list[str]) -> tuple[int, bool]:
+                errors: list[str], prefix: str = "") -> tuple[int, bool]:
     """Post one user's links, writing the ledger after each. Returns (donated, stop): stop is
     set when MahsaNet cannot be asked again (down, key refused, rate limit, quota)."""
     try:
@@ -297,7 +320,8 @@ def _post_links(say, client: Client, user_id: str, protocols: list[str], ads: st
     done = 0
     for protocol in protocols:
         name = PROTOCOL_NAMES[protocol]
-        if not mahsanet.validate_link(links.get(protocol, ""), protocol):
+        links[protocol] = with_prefix(links.get(protocol, ""), prefix)
+        if not mahsanet.validate_link(links[protocol], protocol):
             errors.append(f"{user_id}/{name}: the link did not pass MoaV's checks")
             say(f"! {user_id}/{name}: the link did not pass MoaV's checks, so it was not sent")
             continue
@@ -314,7 +338,7 @@ def _post_links(say, client: Client, user_id: str, protocols: list[str], ads: st
         if created["id"] and created["hash"] and created["hash"] != created["id"]:
             row["config_hash"] = created["hash"]
         try:
-            record(row, ads)
+            record(row, ads, prefix)
         except (OSError, DonateError):
             # MahsaNet has it and the ledger does not: take it back rather than lose track of it.
             try:
@@ -340,10 +364,10 @@ def _forget(user_id: str) -> None:
 forget_user = _forget
 
 
-def run_donate(say, protocols, count, ads_url) -> dict:
+def run_donate(say, protocols, count, ads_url, name_prefix="") -> dict:
     """Make `count` donated users for `protocols`, post their links, and report. A user none of
     whose links reached MahsaNet is revoked again; one with some keeps what succeeded."""
-    chosen, count, ads = check_request(protocols, count, ads_url)
+    chosen, count, ads, prefix = check_request(protocols, count, ads_url, name_prefix)
     host = public_host()
     if not host:
         raise DonateError(409, "DappNode has not told this package its public address, so no link can be made")
@@ -359,7 +383,7 @@ def run_donate(say, protocols, count, ads_url) -> dict:
     errors: list[str] = []
     donated = 0
     for name in names:
-        done, stop = _post_links(say, client, name, chosen, ads, host, errors)
+        done, stop = _post_links(say, client, name, chosen, ads, host, errors, prefix)
         donated += done
         if stop:
             break
@@ -438,32 +462,6 @@ def run_retry(say) -> dict:
     return {"deleted": deleted, "left": left}
 
 
-def run_regenerate(say, user_id: str) -> dict:
-    """Delete the user's configs at MahsaNet, give the user new secrets, post the new links."""
-    user = users.get_user(user_id)
-    if user is None or not user.is_donated:
-        raise DonateError(404, "no such donated user")
-    host = public_host()
-    if not host:
-        raise DonateError(409, "DappNode has not told this package its public address, so no link can be made")
-    client = _client()
-    ads = ads_url_used()
-    mahsanet.pacer.reset()
-    try:
-        client.check_key()
-    except ApiError as error:
-        raise _api_problem(error) from None
-    # MahsaNet first, and the whole job stops before any change here if it cannot be asked.
-    _delete_rows(say, rows_for(user_id), abort_on_down=True)
-    users.regenerate(user_id)
-    forget_user(user_id)
-    say(f"{user_id}: new credentials")
-    errors: list[str] = []
-    donated, _ = _post_links(say, client, user_id, list(user.donated), ads, host, errors)
-    say(f"{donated} config(s) donated" + (f", {len(errors)} problem(s)" if errors else ""))
-    return {"donated": donated, "errors": errors}
-
-
 def maybe_retry_pending() -> None:
     """On a page load: if some configs are marked to delete and a key is there, try again."""
     try:
@@ -536,6 +534,7 @@ def view() -> dict:
     base, overridden = mahsanet.api_url()
     return {"key": key_view(), "protocols": protocol_choices(), "max_count": MAX_COUNT,
             "ads_url": ads_url_used(), "ads_default": mahsanet.DEFAULT_ADS_URL,
+            "name_prefix": name_prefix_used(),
             "table": table, "pending": [r for r in ledger if r.get("to_delete")],
             "test_endpoint": re.sub(r"^https?://", "", base).rstrip("/") if overridden else "",
             "job": current_job()}

@@ -335,8 +335,9 @@ async def api_revoke(user_id: str):
 @app.post("/api/users/{user_id}/regenerate")
 async def api_regenerate(user_id: str):
     user = get_user(user_id)
-    if user is not None and user.is_donated:  # a donated user is re-donated with the new credentials
-        return _start("regenerate", lambda say: donate.run_regenerate(say, user_id))
+    if user is not None and user.is_donated:  # MahsaNet holds its links: new credentials would strand them
+        return JSONResponse({"error": "a donated user is not regenerated: withdraw it on the Donate page "
+                                      "and donate again"}, status_code=409)
     try:
         await run_in_threadpool(users.regenerate, user_id)
     except users.UserError as error:
@@ -401,7 +402,7 @@ async def api_mahsanet_key_remove():
 
 @app.post("/api/mahsanet/donate")
 async def api_mahsanet_donate(request: Request):
-    """{"protocols": ["reality", "xhttp"], "count": 1, "ads_url": "t.me/motherofallvpns"}."""
+    """{"protocols": ["reality", "xhttp"], "count": 1, "ads_url": "t.me/motherofallvpns", "name_prefix": ""}."""
     try:
         body = await request.json()
     except ValueError:
@@ -409,13 +410,14 @@ async def api_mahsanet_donate(request: Request):
     if not isinstance(body, dict):
         return JSONResponse({"error": "the body is a JSON object"}, status_code=400)
     protocols, count, ads_url = body.get("protocols"), body.get("count", 1), body.get("ads_url", "")
+    name_prefix = body.get("name_prefix", "")
     try:
-        donate.check_request(protocols, count, ads_url)  # an error in the request is answered now
+        donate.check_request(protocols, count, ads_url, name_prefix)  # an error in the request is answered now
         if not donate.key_view()["configured"]:
             raise donate.DonateError(400, "there is no MahsaNet API key yet: paste yours above")
     except donate.DonateError as error:
         return _donate_error(error)
-    return _start("donate", lambda say: donate.run_donate(say, protocols, count, ads_url))
+    return _start("donate", lambda say: donate.run_donate(say, protocols, count, ads_url, name_prefix))
 
 
 def _donated_or_404(user_id: str) -> users.User:
@@ -429,12 +431,6 @@ def _donated_or_404(user_id: str) -> users.User:
 async def api_mahsanet_withdraw(user_id: str):
     _donated_or_404(user_id)
     return _start("withdraw", lambda say: donate.run_withdraw(say, user_id))
-
-
-@app.post("/api/mahsanet/users/{user_id}/regenerate")
-async def api_mahsanet_regenerate(user_id: str):
-    _donated_or_404(user_id)
-    return _start("regenerate", lambda say: donate.run_regenerate(say, user_id))
 
 
 @app.post("/api/mahsanet/retry")

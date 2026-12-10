@@ -100,7 +100,7 @@ document.addEventListener("submit", function (event) {
     });
 });
 
-// The Donate page. A donation, a withdrawal, a regeneration and a retry are jobs that run on the
+// The Donate page. A donation, a withdrawal and a retry are jobs that run on the
 // server for as long as MahsaNet's one-call-a-second pace takes; this page polls their progress,
 // and reloads when one ends so that the table shows the result.
 function showJob(job) {
@@ -162,7 +162,8 @@ document.addEventListener("submit", function (event) {
     var protocols = Array.prototype.slice.call(form.querySelectorAll("input[name=protocol]:checked")).map(function (i) { return i.value; });
     if (!protocols.length) { say("Choose Reality, XHTTP or both.", true, "donate-msg"); return; }
     var go = form.querySelector("button");
-    var body = { protocols: protocols, count: parseInt(form.elements.count.value, 10) || 1, ads_url: form.elements.ads_url.value.trim() };
+    var body = { protocols: protocols, count: parseInt(form.elements.count.value, 10) || 1, ads_url: form.elements.ads_url.value.trim(),
+                 name_prefix: form.elements.name_prefix.value.trim() };
     say("", false, "donate-msg");
     startJob(change("POST", "/api/mahsanet/donate", body), [go], "donate-msg");
 });

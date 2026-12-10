@@ -27,13 +27,13 @@ All of it is on the admin page, under **Users**. A change makes the package upda
 
 ## Donate configs to MahsaNet
 
-Optional, and off until you do it. On the admin page, **Donate** lets you give a few connection links to [MahsaNet](https://www.mahsaserver.com), the pool behind the Mahsa VPN app, which many people in Iran use.
+Optional, and off until you do it. On the admin page, **Donate** lets you give a few connection links to [MahsaNet](https://www.mahsaserver.com), the pool behind the Mahsa VPN app, which many people in Iran use. [What it is, in the MoaV docs](https://moav.sh/docs/protocols/#mahsanet).
 
 1. Register at mahsaserver.com and create an **API key** in your account.
-2. On **Donate**, paste the key and press **Check and save**. It is checked with MahsaNet and kept in this package's private state; it is not an environment variable and not in the wizard.
-3. Choose **Reality** and/or **XHTTP**, how many users (1 to 5) and press **Donate**. The package makes users `mahsa-01`, `mahsa-02`... with only those protocols and no others, and sends one link per user and protocol to MahsaNet.
+2. On **Donate**, paste the key and press **Check and save**. It is kept in this package's private state only.
+3. Choose **Reality** and/or **XHTTP**, how many users (1 to 5), an optional **config name prefix** (shown in front of each config's name in the app) and press **Donate**. The package makes users `mahsa-01`, `mahsa-02`... with only those protocols and sends one link per user and protocol to MahsaNet.
 
-**Strangers on the Mahsa network will leave to the internet through your home IP**, as your own users do, so keep the count low (one or two). Egress isolation still keeps them off your home network and this node. **Withdraw** next to a user deletes its configs at MahsaNet and revokes it, and works even if MahsaNet is down (the configs are then deleted when the page is next opened, or when you press **Retry**). **Regenerate** gives a donated user new credentials and donates the new links. The address in a donated link is the one chosen under **Users** at the time: changing it later does not re-donate. To also donate bandwidth without being an exit, see `moav-snowflake` and `moav-conduit`.
+Disclaimer: people using these configs reach the internet through your IP address, as your own users do; egress isolation keeps them off your home network and this node. **Withdraw** next to a user deletes its configs at MahsaNet and revokes it, and works even if MahsaNet is down (the configs are then deleted when the page is next opened, or when you press **Retry**). A donated user is not regenerated; withdraw it and donate again. To donate bandwidth without being an exit, see `moav-snowflake` and `moav-conduit`.
 
 ## Ports
 
