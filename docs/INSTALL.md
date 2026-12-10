@@ -10,7 +10,7 @@ How the `moav` package gets onto a DappNode today, and what its settings mean.
 |---|---|
 | DappNode | The manifest asks for 0.3.28 or later (`minimumDappnodeVersion`). That is the version the research was done against; it has not been tested as a lower bound |
 | DAPPMANAGER | 0.2.128 or later for the development install (`packageInstallDev`) |
-| Architecture | amd64 or arm64. The test node is amd64; `moav-awg` has not run on an arm64 node |
+| Architecture | amd64 or arm64. Both are built and run: the test node is amd64, and all eleven images were built and started natively on arm64 (Apple M2, 2026-12-10), `moav-awg` included |
 | Network | A public IP address. Behind carrier-grade NAT nobody can connect |
 | Free ports | 4443/tcp, 8388/tcp and udp, 8389/tcp, 2096/tcp, 993/tcp, 8080/tcp, 51821/udp |
 | Host | `/dev/net/tun`, for the `moav-awg` service |
