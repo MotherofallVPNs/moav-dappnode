@@ -3,7 +3,7 @@
 Login, the overview, the users and each user's bundle (phase 1), creating,
 revoking and regenerating users (phase 2), and the status page, the password
 change, the choice of address for bundles and the reachability check (phase 3),
-and the Donate page, which gives configs to MahsaNet (0.6.0, donate.py).
+and the Donate page, which gives configs to MahsaNet (0.5.3, donate.py).
 
 Every route needs the admin password (HTTP Basic). Other packages on the
 DappNode network can reach this port, so there is no route without it. A browser

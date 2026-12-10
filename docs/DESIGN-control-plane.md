@@ -145,7 +145,7 @@ Everything in 3.4, 3.5 and the last sentence of 3.1 is built, with these points 
 6. **Reachability.** `reach.py` connects from `moav-admin` to each published port of the protocols that are on, on the node's `PUBLIC_IP`, with a 3 second timeout, every 10 minutes and on demand ("Check again"). It states two limits. When DappNode reports `NO_NAT_LOOPBACK` the check is not run (it would fail for every port, forwarded or not) and the page says to test from another network. UDP does not answer a probe: a UDP port counts as reachable when no ICMP port-unreachable comes back, and when no TCP port gets through either, the UDP ports say "cannot be confirmed" instead. The CGNAT note appears when `PUBLIC_IP` is in `100.64.0.0/10` or every TCP port times out. A one-line summary is sent as `reachability` when it changes.
 7. **Last seen** keeps its times across a restart of `moav-admin` in `state/admin/lastseen.json` (user names and times, nothing else; revoked and regenerated users are dropped from it).
 
-## 9. MahsaNet donation as built (0.6.0)
+## 9. MahsaNet donation as built (0.5.3)
 
 Not part of the three phases: an opt-in feature on top of them, decided by the owner of the project: Reality and XHTTP only (no Telegram, no other protocol). It follows MoaV's own flow (`admin/main.py`, "MahsaNet Config Donation API", and `lib/donate.sh`); nothing of MoaV's is copied, the client is `app/mahsanet.py`.
 
