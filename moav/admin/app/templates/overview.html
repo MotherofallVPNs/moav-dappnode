@@ -19,6 +19,7 @@
         <div class="stat-label">Users</div>
         <div class="stat-val">{{ users|length }}</div>
         <div class="stat-label">{{ active_users }} active now</div>
+        {% if donated_users %}<div class="stat-label"><a href="/donate">{{ donated_users|length }} donated to MahsaNet</a></div>{% endif %}
     </div>
     <div class="stat">
         <div class="stat-label">Public address</div>

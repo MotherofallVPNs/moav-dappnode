@@ -2,7 +2,8 @@
 
 Login, the overview, the users and each user's bundle (phase 1), creating,
 revoking and regenerating users (phase 2), and the status page, the password
-change, the choice of address for bundles and the reachability check (phase 3).
+change, the choice of address for bundles and the reachability check (phase 3),
+and the Donate page, which gives configs to MahsaNet (0.6.0, donate.py).
 
 Every route needs the admin password (HTTP Basic). Other packages on the
 DappNode network can reach this port, so there is no route without it. A browser
@@ -28,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 import auth
 import boot
 import bundles
+import donate
 import lastseen
 import reach
 import rotate
@@ -50,6 +52,7 @@ async def lifespan(_: FastAPI):
     state["reconcile_error"] = boot.boot()
     lastseen.start()
     reach.start()
+    donate.forget_user = lastseen.tracker.forget
     yield
 
 
@@ -114,11 +117,11 @@ def _host_view() -> dict:
 def _rows() -> list[dict]:
     """The users list: name, created, last seen, protocols. Never a credential."""
     lastseen.tracker.refresh()
-    protocols = users.protocols_for_users()
     rows = []
     for u in list_users():
         view = lastseen.tracker.view(u.id)
-        rows.append({"id": u.id, "created_at": u.created_at, "protocols": protocols,
+        rows.append({"id": u.id, "created_at": u.created_at, "protocols": users.protocols_for_users(u),
+                     "donated": u.is_donated,
                      "last_seen": lastseen.ago(view["at"], view["earlier"], view["vague"]),
                      "last_seen_at": view["at"], "active": view["active"]})
     return rows
@@ -127,8 +130,10 @@ def _rows() -> list[dict]:
 @app.get("/", response_class=HTMLResponse)
 def overview(request: Request):
     rows = _rows()
-    return _page(request, "overview.html", snap=status.snapshot(), users=rows,
-                 active_users=sum(1 for r in rows if r["active"]),
+    own = [r for r in rows if not r["donated"]]
+    return _page(request, "overview.html", snap=status.snapshot(), users=own,
+                 donated_users=[r for r in rows if r["donated"]],
+                 active_users=sum(1 for r in own if r["active"]),
                  reach=reach.watcher.peek(), error=state["reconcile_error"], active="overview")
 
 
@@ -147,6 +152,20 @@ def settings_page(request: Request):
 def users_page(request: Request):
     return _page(request, "users.html", users=_rows(), max_batch=users.MAX_BATCH, hostview=_host_view(),
                  error=state["reconcile_error"], active="users")
+
+
+@app.get("/donate", response_class=HTMLResponse)
+def donate_page(request: Request):
+    donate.maybe_retry_pending()  # configs marked to delete are tried again whenever the page is opened
+    try:
+        view, ledger_error = donate.view(), None
+    except donate.DonateError as error:
+        view, ledger_error = None, error.message
+    seen = {r["id"]: r for r in _rows()}
+    for row in (view or {}).get("table", []):
+        row["last_seen"] = seen.get(row["user"], {}).get("last_seen", "-")
+    return _page(request, "donate.html", d=view, ledger_error=ledger_error, hostview=_host_view(),
+                 error=state["reconcile_error"], active="donate")
 
 
 @app.get("/users/{user_id}/revoke", response_class=HTMLResponse)
@@ -175,7 +194,7 @@ def user_page(request: Request, user_id: str):
                  moav_link=link, moav_qr=bundles.qr_svg(link) if link else "", subscription=sub,
                  sections=bundles.qr_sections(files),
                  files=[{"name": n, "text": files[n].decode(errors="replace")} for n in shown],
-                 has_readme="README.html" in files, protocols=users.protocols_for_users(),
+                 has_readme="README.html" in files, protocols=users.protocols_for_users(get_user(user_id)),
                  wstunnel=any(n.endswith("-command.txt") for n in files))
 
 
@@ -266,6 +285,7 @@ async def api_password(request: Request):
 def api_users():
     return JSONResponse([{"id": r["id"], "created_at": r["created_at"], "last_seen": r["last_seen"],
                           "last_seen_at": r["last_seen_at"], "active": r["active"],
+                          "donated": r["donated"],
                           "protocols": [p["key"] for p in r["protocols"]]} for r in _rows()])
 
 
@@ -300,6 +320,9 @@ async def api_create(request: Request):
 
 @app.delete("/api/users/{user_id}")
 async def api_revoke(user_id: str):
+    user = get_user(user_id)
+    if user is not None and user.is_donated:  # a donated user is withdrawn: MahsaNet first, then revoked
+        return _start("withdraw", lambda say: donate.run_withdraw(say, user_id))
     try:
         await run_in_threadpool(users.revoke, user_id)
     except users.UserError as error:
@@ -311,6 +334,9 @@ async def api_revoke(user_id: str):
 
 @app.post("/api/users/{user_id}/regenerate")
 async def api_regenerate(user_id: str):
+    user = get_user(user_id)
+    if user is not None and user.is_donated:  # a donated user is re-donated with the new credentials
+        return _start("regenerate", lambda say: donate.run_regenerate(say, user_id))
     try:
         await run_in_threadpool(users.regenerate, user_id)
     except users.UserError as error:
@@ -318,3 +344,100 @@ async def api_regenerate(user_id: str):
     _changed()
     lastseen.tracker.forget(user_id)
     return JSONResponse({"regenerated": user_id})
+
+
+# --- MahsaNet donation (donate.py) -------------------------------------------
+
+def _donate_error(error: donate.DonateError) -> JSONResponse:
+    return JSONResponse({"error": error.message}, status_code=error.status)
+
+
+def _start(kind: str, work) -> JSONResponse:
+    """Run a donation job in the background, one at a time. The page polls /api/mahsanet/job."""
+    if not donate.start_job(kind, work):
+        return JSONResponse({"error": "another donation job is still running; wait for it to finish"},
+                            status_code=409)
+    return JSONResponse({"job": kind}, status_code=202)
+
+
+@app.get("/api/mahsanet")
+def api_mahsanet():
+    try:
+        return JSONResponse(donate.view())
+    except donate.DonateError as error:
+        return _donate_error(error)
+
+
+@app.get("/api/mahsanet/status")
+async def api_mahsanet_status():
+    """MahsaNet's view of the donated configs; "unknown" for every one if it cannot be reached."""
+    return JSONResponse(await run_in_threadpool(donate.remote_status))
+
+
+@app.get("/api/mahsanet/job")
+def api_mahsanet_job():
+    return JSONResponse({"job": donate.current_job()})
+
+
+@app.post("/api/mahsanet/key")
+async def api_mahsanet_key(request: Request):
+    """{"key": "..."}: checked against MahsaNet, then kept in state/admin/mahsanet.key."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is JSON"}, status_code=400)
+    try:
+        view = await run_in_threadpool(donate.set_key, body.get("key") if isinstance(body, dict) else None)
+    except donate.DonateError as error:
+        return _donate_error(error)
+    return JSONResponse(view)
+
+
+@app.delete("/api/mahsanet/key")
+async def api_mahsanet_key_remove():
+    await run_in_threadpool(donate.remove_key)
+    return JSONResponse(donate.key_view())
+
+
+@app.post("/api/mahsanet/donate")
+async def api_mahsanet_donate(request: Request):
+    """{"protocols": ["reality", "xhttp"], "count": 1, "ads_url": "t.me/motherofallvpns"}."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "the body is a JSON object"}, status_code=400)
+    protocols, count, ads_url = body.get("protocols"), body.get("count", 1), body.get("ads_url", "")
+    try:
+        donate.check_request(protocols, count, ads_url)  # an error in the request is answered now
+        if not donate.key_view()["configured"]:
+            raise donate.DonateError(400, "there is no MahsaNet API key yet: paste yours above")
+    except donate.DonateError as error:
+        return _donate_error(error)
+    return _start("donate", lambda say: donate.run_donate(say, protocols, count, ads_url))
+
+
+def _donated_or_404(user_id: str) -> users.User:
+    user = get_user(user_id)
+    if user is None or not user.is_donated:
+        raise HTTPException(404, "No such donated user")
+    return user
+
+
+@app.post("/api/mahsanet/users/{user_id}/withdraw")
+async def api_mahsanet_withdraw(user_id: str):
+    _donated_or_404(user_id)
+    return _start("withdraw", lambda say: donate.run_withdraw(say, user_id))
+
+
+@app.post("/api/mahsanet/users/{user_id}/regenerate")
+async def api_mahsanet_regenerate(user_id: str):
+    _donated_or_404(user_id)
+    return _start("regenerate", lambda say: donate.run_regenerate(say, user_id))
+
+
+@app.post("/api/mahsanet/retry")
+async def api_mahsanet_retry():
+    """Try again to delete, at MahsaNet, the configs marked to delete."""
+    return _start("retry", lambda say: donate.run_retry(say))
