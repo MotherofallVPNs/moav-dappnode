@@ -110,12 +110,17 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 | Protocol toggles | **Built.** A protocol that is off has its config removed and its service idles |
 | Create (one or a batch), revoke, regenerate users; `INITIAL_USERS` raised after install; last seen from the metrics | **Built**, phase 2 |
 | Status page (enabled, configured, listening, serving, last restart per protocol; AmneziaWG peers; telemt live), password rotation, IP or host name, reachability check with UPnP and CGNAT warning | **Built**, phase 3 |
+| Donate page: configs donated to MahsaNet (Reality and XHTTP), withdraw, regenerate | **Built**, 0.6.0 |
 
 What comes from MoaV, by checksum: its libraries (`keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`), `generate-user.sh`, the sing-box and Xray config templates, and the stylesheet of its admin page. Its `bootstrap.sh` and `user-add.sh` are not reused: the reconcile does their work without Docker or host paths, in the same order.
 
 Two things the package changes in MoaV's code at build time, each checked to hit exactly one line: the three places that write Reality's port as 443 read `PORT_REALITY` instead (4443 here), and a stand-in `wg` does `genkey` and `pubkey` with openssl. Neither is copied into the repo.
 
 One decision in the design text was not followed: there is no separate server-wide Telegram secret. MoaV makes one telemt secret per user and keeps it with the user, and so does the reconcile.
+
+### MahsaNet donation (0.6.0)
+
+The Donate page gives configs to MahsaNet's pool the way MoaV's own admin and `moav donate` do, for Reality and XHTTP only. It is the control plane's users, flagged: `bin/reconcile.sh create-donated` makes `mahsa-NN` users with a `donated` marker in `state/users/<name>/`, and the same render gives such a user a sing-box Reality entry and an Xray entry and nothing else (no Shadowsocks, Snell, AmneziaWG peer, wstunnel or Telegram secret). `app/donate.py` takes the `vless://` link from the bundle as the user page renders it, in memory, validates it as MoaV does and posts it with `app/mahsanet.py` (stdlib client, one call a second, 429 back-off). `state/admin/mahsanet.json` is the ledger, written after each accepted config; `state/admin/mahsanet.key` is the API key, 0600, written by the page only. Withdraw deletes at MahsaNet first and then revokes through the phase 2 path, and still revokes when MahsaNet is down, leaving the configs marked to delete. Strangers exit through the node's own IP: the egress isolation that holds for every user holds for them. [DESIGN-control-plane.md](DESIGN-control-plane.md), section 9.
 
 ## What comes from MoaV
 

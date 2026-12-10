@@ -30,3 +30,15 @@ summary { cursor: pointer; display: flex; justify-content: space-between; align-
 #host-msg.error { color: #e5534b; }
 #form-msg.error { color: #e5534b; }
 .btn-red { background: #e5534b; border-color: #e5534b; color: #fff; }
+.warn-box { display: block; margin: 0.75rem 0; }
+.section-body h3 { font-size: 0.85rem; margin: 1rem 0 0.4rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
+fieldset.protocols { border: 0; padding: 0; margin: 0; display: flex; gap: 1rem; align-items: center; }
+fieldset.protocols[disabled] { opacity: 0.5; }
+.add-form input:disabled, .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.cards { display: flex; gap: 1rem; flex-wrap: wrap; }
+.card { flex: 1 1 280px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem 1rem; }
+.card h3 { margin-top: 0; }
+#job-msg:empty, #donate-msg:empty, #key-msg:empty, #remote-msg:empty { display: none; }
+#job-msg.error, #donate-msg.error, #key-msg.error, #remote-msg.error { color: #e5534b; }
+.st-active { color: #3fb950; }
+.st-inactive, .st-not-listed { color: #d29922; }

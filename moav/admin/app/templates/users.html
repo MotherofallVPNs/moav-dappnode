@@ -29,26 +29,26 @@
 </div>
 
 <div class="section">
-    <div class="section-head"><h2>Users</h2><span class="user-date">{{ users|length }}</span></div>
+    <div class="section-head"><h2>Users</h2><span class="user-date">{{ users|rejectattr("donated")|list|length }}{% if users|selectattr("donated")|list %} · {{ users|selectattr("donated")|list|length }} donated to MahsaNet{% endif %}</span></div>
     {% if users %}
     <table>
         <thead><tr><th>User</th><th>Created</th><th>Last seen</th><th>Protocols</th><th></th></tr></thead>
         <tbody>
         {% for u in users %}
             <tr>
-                <td class="user-name">{{ u.id }}</td>
+                <td class="user-name">{{ u.id }}{% if u.donated %} <span class="tag">MahsaNet</span>{% endif %}</td>
                 <td class="user-date">{{ u.created_at or "-" }}</td>
                 <td class="user-date">{% if u.active %}<span class="dot running"></span> {% endif %}{{ u.last_seen }}</td>
                 <td class="user-date">{% for p in u.protocols %}<span class="tag">{{ p.name }}</span>{% endfor %}</td>
                 <td style="text-align:right; white-space:nowrap">
                     <a class="dl-link" href="/users/{{ u.id }}">Open bundle</a>
-                    <a class="dl-link danger" href="/users/{{ u.id }}/revoke">Revoke</a>
+                    {% if u.donated %}<a class="dl-link" href="/donate">Withdraw</a>{% else %}<a class="dl-link danger" href="/users/{{ u.id }}/revoke">Revoke</a>{% endif %}
                 </td>
             </tr>
         {% endfor %}
         </tbody>
     </table>
-    <div class="section-body"><p class="hint">Last seen comes from the metrics of each protocol. AmneziaWG gives an exact time (the latest handshake). sing-box and Xray give a count of connections and whether a user was active in the last five minutes; this page looks at both every half minute and notes when a count goes up. The times are kept across a restart of the package (names and times only); <em>earlier</em> is a user who connected before this record began. The Telegram proxy reports nothing per user. The dot means active in the last five minutes.</p></div>
+    <div class="section-body"><p class="hint">Last seen comes from the metrics of each protocol. AmneziaWG gives an exact time (the latest handshake). sing-box and Xray give a count of connections and whether a user was active in the last five minutes; this page looks at both every half minute and notes when a count goes up. The times are kept across a restart of the package (names and times only); <em>earlier</em> is a user who connected before this record began. The Telegram proxy reports nothing per user. The dot means active in the last five minutes. Users donated to MahsaNet (see <a href="/donate">Donate</a>) come after your own and have only Reality and XHTTP.</p></div>
     {% else %}
     <div class="empty-msg">No users.</div>
     {% endif %}

@@ -25,6 +25,16 @@ All of it is on the admin page, under **Users**. A change makes the package upda
 - **Admin password.** **Settings**, **Change the admin password** makes a new one and puts it on this page. **If you lose it:** in the package's **File Manager** tab, delete `admin/password.hash` in the `state` volume and restart the package: it makes a new password and puts it here.
 - **Address in bundles** (Users page): your node's **IP address** (default) or its **DappNode host name**. The host name keeps bundles working if your home IP changes, but it is a name a censor can block. A bundle you already handed out keeps its address.
 
+## Donate configs to MahsaNet
+
+Optional, and off until you do it. On the admin page, **Donate** lets you give a few connection links to [MahsaNet](https://www.mahsaserver.com), the pool behind the Mahsa VPN app, which many people in Iran use.
+
+1. Register at mahsaserver.com and create an **API key** in your account.
+2. On **Donate**, paste the key and press **Check and save**. It is checked with MahsaNet and kept in this package's private state; it is not an environment variable and not in the wizard.
+3. Choose **Reality** and/or **XHTTP**, how many users (1 to 5) and press **Donate**. The package makes users `mahsa-01`, `mahsa-02`... with only those protocols and no others, and sends one link per user and protocol to MahsaNet.
+
+**Strangers on the Mahsa network will leave to the internet through your home IP**, as your own users do, so keep the count low (one or two). Egress isolation still keeps them off your home network and this node. **Withdraw** next to a user deletes its configs at MahsaNet and revokes it, and works even if MahsaNet is down (the configs are then deleted when the page is next opened, or when you press **Retry**). **Regenerate** gives a donated user new credentials and donates the new links. The address in a donated link is the one chosen under **Users** at the time: changing it later does not re-donate. To also donate bandwidth without being an exit, see `moav-snowflake` and `moav-conduit`.
+
 ## Ports
 
 - **4443/tcp** Reality, **8388/tcp and udp** Shadowsocks-2022, **8389/tcp** Snell (`moav-singbox`)

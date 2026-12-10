@@ -12,6 +12,7 @@ Needs PyYAML. Run from anywhere:  moav/scripts/validate.py
 import ast
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -867,7 +868,11 @@ def check_control_plane(compose, manifest):
                 continue
             for arg in node.args[1:] if name != "print" else node.args:
                 names = {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
-                check(not (names & {"password", "pw", "secret", "stored"}),
+                # In the MahsaNet code the API key and the share links are secrets too.
+                secrets = {"password", "pw", "secret", "stored"}
+                if path.name in ("mahsanet.py", "donate.py"):
+                    secrets |= {"key", "_key", "token", "link", "links"}
+                check(not (names & secrets),
                       f"{path.name}:{node.lineno}: a log or print call is given a password")
 
     # Every protocol container waits for the generation and watches it.
@@ -883,6 +888,41 @@ def check_control_plane(compose, manifest):
     check('awg syncconf "$INTERFACE"' in awg, "awg: a changed peer list must be applied with `awg syncconf`")
     check(awg.index("START_GENERATION=") < awg.index("pin_config \"$PINNED_CONFIG\""),
           "awg: the generation is read before the config is, so that a change in between is seen")
+
+
+def check_donation(compose, manifest, wizard_raw):
+    """0.6.0, MahsaNet donation (app/donate.py): the API key is a secret that only the UI writes,
+    and a donated user is rendered with Reality and XHTTP and nothing else."""
+    # The key is never configuration: not in the compose file, the manifest or the wizard.
+    for what, text in (("docker-compose.yml", (PKG / "docker-compose.yml").read_text()),
+                       ("dappnode_package.json", json.dumps(manifest)), ("setup-wizard.json", wizard_raw)):
+        check("MAHSANET_API_KEY" not in text and "mahsanet.key" not in text,
+              f"{what}: the MahsaNet API key must not be configuration; the UI writes it to state")
+    app = PKG / "admin" / "app"
+    check((app / "mahsanet.py").is_file() and (app / "donate.py").is_file(), "admin/app: mahsanet.py and donate.py are missing")
+    donate_src = (app / "donate.py").read_text()
+    check('KEY_FILE = ADMIN_DIR / "mahsanet.key"' in donate_src and "0o600" in donate_src,
+          "donate.py: the key file is state/admin/mahsanet.key, written 0600")
+    client_src = (app / "mahsanet.py").read_text()
+    check("_NoRedirect" in client_src, "mahsanet.py: a redirect must not be followed (the key is in the headers)")
+    check("os.environ" not in re.sub(r'os\.environ\.get\("MAHSANET_API_URL"[^)]*\)', "", client_src),
+          "mahsanet.py: the only environment variable it reads is MAHSANET_API_URL")
+    # The donated user's render: no Shadowsocks, Snell, AmneziaWG, wstunnel or Telegram.
+    reconcile = (PKG / "admin" / "bin" / "reconcile.sh").read_text()
+    check("create-donated)" in reconcile and "is_donated" in reconcile, "reconcile.sh: donated users are missing")
+    loop = reconcile[reconcile.index('for id in "${USER_IDS[@]}"; do\n    unset USER_UUID'):reconcile.index("# --- sing-box")]
+    check(loop.index("is_donated") < loop.index("shadowsocks.env") and loop.index("is_donated") < loop.index("TELEMT_USERS_TOML"),
+          "reconcile.sh: a donated user must leave the render loop before Shadowsocks and Telegram")
+    check(len(re.findall(r'is_donated "\$id" && continue', reconcile)) == 2,
+          "reconcile.sh: a donated user gets no per-user secrets and no AmneziaWG peer")
+    # The tests are not shipped: the image copies app/ only.
+    dockerfile = (PKG / "admin" / "Dockerfile").read_text()
+    check("COPY app/ /srv/control/" in dockerfile and (PKG / "admin" / "tests").is_dir() and "tests" not in dockerfile,
+          "admin/Dockerfile must copy app/ only, not tests/")
+    # And they pass.
+    tests = PKG / "admin" / "tests" / "test_mahsanet.py"
+    run = subprocess.run([sys.executable, "-I", str(tests)], capture_output=True, text=True, check=False)
+    check(run.returncode == 0, "admin/tests/test_mahsanet.py fails:\n" + run.stderr[-1500:])
 
 
 def main():
@@ -907,6 +947,7 @@ def main():
     check_docs(files)
     check_control_plane(compose, manifest)
     check_status_plane(compose, manifest)
+    check_donation(compose, manifest, files["setupWizard"].read_text())
     check(files["avatar"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "avatar is not a PNG")
 
 

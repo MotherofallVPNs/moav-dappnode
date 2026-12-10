@@ -78,7 +78,7 @@ def qr_png(data: str) -> bytes | None:
     return None
 
 
-def _environment(host: str) -> dict[str, str]:
+def _environment(host: str, donated: tuple[str, ...] = ()) -> dict[str, str]:
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": "/tmp",
@@ -98,6 +98,13 @@ def _environment(host: str) -> dict[str, str]:
     for name in ("ENABLE_REALITY", "ENABLE_SS", "ENABLE_SNELL", "ENABLE_XHTTP",
                  "ENABLE_AMNEZIAWG", "ENABLE_TELEMT"):
         env[name] = "true" if enabled(name) else "false"
+    if donated:
+        # A donated user has Reality and XHTTP, as far as it was donated for them, and nothing
+        # else: the generator makes no Shadowsocks, Snell, AmneziaWG or Telegram file for it.
+        allowed = {"ENABLE_REALITY" if p == "reality" else "ENABLE_XHTTP" for p in donated}
+        for name in list(env):
+            if name.startswith("ENABLE_") and name not in allowed:
+                env[name] = "false"
     return env
 
 
@@ -133,7 +140,8 @@ def _qr_files(files: dict[str, bytes]) -> None:
 
 def render(user_id: str) -> dict[str, bytes]:
     """The bundle's files, by name. Raises BundleError if there is none to make."""
-    if get_user(user_id) is None:
+    user = get_user(user_id)
+    if user is None:
         raise BundleError("no such user")
     host = public_host()
     if not host:
@@ -144,7 +152,7 @@ def render(user_id: str) -> dict[str, bytes]:
         try:
             run = subprocess.run(
                 ["bash", GENERATE, user_id, "force"],
-                env=_environment(host), cwd="/", capture_output=True, timeout=90, check=False,
+                env=_environment(host, user.donated), cwd="/", capture_output=True, timeout=90, check=False,
             )
             out_dir = OUTPUTS / "bundles" / user_id
             if run.returncode != 0 or not out_dir.is_dir():

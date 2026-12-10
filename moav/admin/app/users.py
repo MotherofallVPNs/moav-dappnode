@@ -28,10 +28,19 @@ class UserError(Exception):
         self.message = message
 
 
+DONATED_PREFIX = "mahsa-"
+DONATED_PROTOCOLS = ("reality", "xhttp")  # the only protocols a donated user can have
+
+
 @dataclass(frozen=True)
 class User:
     id: str
     created_at: str
+    donated: tuple[str, ...] = ()  # protocol keys, empty for the owner's own users
+
+    @property
+    def is_donated(self) -> bool:
+        return bool(self.donated)
 
 
 def _field(text: str, name: str) -> str:
@@ -39,16 +48,28 @@ def _field(text: str, name: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _donated(user_dir) -> tuple[str, ...]:
+    """The protocols a donated user was made for, from its marker (state/users/<id>/donated)."""
+    try:
+        text = (user_dir / "donated").read_text()
+    except OSError:
+        return ()
+    chosen = _field(text, "DONATED_PROTOCOLS").split(",")
+    return tuple(p for p in DONATED_PROTOCOLS if p in chosen)
+
+
 def list_users() -> list[User]:
-    """Only what a list may show: the id and the date. Never a credential."""
+    """Only what a list may show: the id, the date, whether it is donated. Never a credential.
+
+    The owner's own users come first, then the donated ones, each in name order."""
     users = []
     base = STATE / "users"
     if base.is_dir():
         for path in sorted(base.glob("*/credentials.env")):
             user_id = path.parent.name
             if USER_ID.match(user_id):
-                users.append(User(user_id, _field(path.read_text(), "CREATED_AT")))
-    return users
+                users.append(User(user_id, _field(path.read_text(), "CREATED_AT"), _donated(path.parent)))
+    return sorted(users, key=lambda u: u.is_donated)  # stable: name order inside each group
 
 
 def get_user(user_id: str) -> User | None:
@@ -57,10 +78,12 @@ def get_user(user_id: str) -> User | None:
     return next((u for u in list_users() if u.id == user_id), None)
 
 
-def protocols_for_users() -> list[dict]:
-    """The protocols the owner has switched on. Every user gets every one of them."""
+def protocols_for_users(user: User | None = None) -> list[dict]:
+    """The protocols the owner has switched on. Every one of the owner's users gets
+    every one of them; a donated user only the ones it was donated for."""
     return [{"key": p["key"], "name": p["name"]} for p in PROTOCOLS if enabled(p["env"])
-            and not (p["key"] == "wstunnel" and not enabled("ENABLE_AMNEZIAWG"))]
+            and not (p["key"] == "wstunnel" and not enabled("ENABLE_AMNEZIAWG"))
+            and (user is None or not user.is_donated or p["key"] in user.donated)]
 
 
 def plan_names(name: str, count: int) -> list[str]:
@@ -83,6 +106,21 @@ def plan_names(name: str, count: int) -> list[str]:
     return names
 
 
+def plan_donated_names(count: int) -> list[str]:
+    """`mahsa-01`, `mahsa-02`...: the next free numbers, past every one already used by a
+    user or a revoked user, so that a name is never made twice."""
+    used = [0]
+    for base in (STATE / "users", STATE / "revoked"):
+        if base.is_dir():
+            for path in base.iterdir():
+                if (m := re.match(rf"^{re.escape(DONATED_PREFIX)}(\d{{2,4}})(?:-|$)", path.name)):
+                    used.append(int(m.group(1)))
+    first = max(used) + 1
+    if first + count - 1 > 9999:
+        raise UserError(409, "too many donated users have been made")
+    return [f"{DONATED_PREFIX}{n:02d}" for n in range(first, first + count)]
+
+
 def _reconcile(*action: str) -> None:
     error = boot.run_reconcile(*action)
     if error:
@@ -96,11 +134,29 @@ def create(name: str, count: int = 1) -> list[str]:
         return names
 
 
-def revoke(user_id: str) -> None:
+def create_donated(protocols: list[str], count: int) -> list[str]:
+    """Make `count` users donated for `protocols`, in one reconcile. Returns their names."""
+    wanted = [p for p in DONATED_PROTOCOLS if p in protocols]
+    if not wanted:
+        raise UserError(400, "choose Reality, XHTTP or both")
     with change_lock:
-        if get_user(user_id) is None or not NEW_NAME.match(user_id):
-            raise UserError(404, "no such user")
-        _reconcile("revoke", user_id)
+        names = plan_donated_names(count)
+        _reconcile("create-donated", ",".join(wanted), *names)
+        return names
+
+
+def revoke(user_id: str) -> None:
+    revoke_many([user_id])
+
+
+def revoke_many(user_ids: list[str]) -> None:
+    """Revoke users in one reconcile. Every one is checked first, so a name that is not
+    there changes nothing."""
+    with change_lock:
+        for user_id in user_ids:
+            if get_user(user_id) is None or not NEW_NAME.match(user_id):
+                raise UserError(404, "no such user")
+        _reconcile("revoke", *user_ids)
 
 
 def regenerate(user_id: str) -> None:

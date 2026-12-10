@@ -17,8 +17,16 @@
 #
 #   moav-reconcile                          render what state says
 #   moav-reconcile create <name>...         add users, then render once
-#   moav-reconcile revoke <name>            move a user to state/revoked/, then render
+#   moav-reconcile revoke <name>...         move users to state/revoked/, then render once
 #   moav-reconcile regenerate <name>        give a user new secrets, then render
+#   moav-reconcile create-donated <protocols> <name>...
+#                                           add users donated to MahsaNet (app/donate.py), then
+#                                           render once. <protocols> is reality, xhttp or reality,xhttp
+#
+# A donated user is marked by state/users/<name>/donated (DONATED_PROTOCOLS=...).
+# The render gives such a user the protocols named in it and no other: no
+# Shadowsocks, no Snell (its key is the server's, and the user's link does not carry
+# it), no AmneziaWG peer, no wstunnel, no Telegram secret.
 #
 # The names are checked by the caller (app/users.py) and again here.
 set -euo pipefail
@@ -146,6 +154,11 @@ CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 CREDS
 }
 
+# A donated user is one the owner made for MahsaNet's pool: strangers use its link,
+# so it gets the protocols named in its marker and nothing else.
+is_donated() { [[ -s "$STATE_DIR/users/$1/donated" ]]; }
+donated_has() { grep -qE "^DONATED_PROTOCOLS=(.*,)?$2(,.*)?\$" "$STATE_DIR/users/$1/donated" 2>/dev/null; }
+
 ACTION="${1:-}"
 [[ $# -gt 0 ]] && shift
 case "$ACTION" in
@@ -155,13 +168,30 @@ case "$ACTION" in
         for id in "$@"; do user_new "$id"; done
         say "created $# user(s)"
         ;;
+    create-donated)
+        protocols="${1:-}"
+        [[ $# -gt 1 && "$protocols" =~ ^(reality|xhttp|reality,xhttp|xhttp,reality)$ ]] || die "create-donated needs protocols and names"
+        shift
+        # Always in the order reality,xhttp, so that the marker reads the same however it was asked.
+        [[ "$protocols" == *reality* && "$protocols" == *xhttp* ]] && protocols="reality,xhttp"
+        for id in "$@"; do
+            [[ "$id" =~ ^mahsa-[0-9]{2,4}$ ]] || die "not a donated user name: $id"
+            user_new "$id"
+            printf 'DONATED_PROTOCOLS=%s\n' "$protocols" | put "$STATE_DIR/users/$id/donated"
+        done
+        say "created $# donated user(s)"
+        ;;
     revoke)
-        id="${1:-}"
-        [[ "$id" =~ $NAME_RE && -s "$STATE_DIR/users/$id/credentials.env" ]] || die "no such user"
-        # Kept for audit, and out of every render: the render reads state/users/ only.
-        dest="$STATE_DIR/revoked/$id-$(date -u +%Y%m%dT%H%M%SZ)"
-        mv "$STATE_DIR/users/$id" "$dest"
-        say "revoked a user"
+        (( $# > 0 )) || die "revoke needs a name"
+        for id in "$@"; do
+            [[ "$id" =~ $NAME_RE && -s "$STATE_DIR/users/$id/credentials.env" ]] || die "no such user"
+        done
+        for id in "$@"; do
+            # Kept for audit, and out of every render: the render reads state/users/ only.
+            dest="$STATE_DIR/revoked/$id-$(date -u +%Y%m%dT%H%M%SZ)"
+            mv "$STATE_DIR/users/$id" "$dest"
+        done
+        say "revoked $# user(s)"
         ;;
     regenerate)
         id="${1:-}"
@@ -175,8 +205,11 @@ USER_PASSWORD=$(openssl rand -base64 48 | tr -d '/+=\n' | cut -c1-24)
 CREATED_AT=$created
 REGENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 CREDS
-        printf 'SS_USER_PSK=%s\n' "$(openssl rand -base64 16)" | put "$d/shadowsocks.env"
-        printf 'TELEMT_SECRET=%s\n' "$(openssl rand -hex 16)" | put "$d/telemt.env"
+        # A donated user has no Shadowsocks, Telegram or AmneziaWG secret to renew.
+        if ! is_donated "$id"; then
+            printf 'SS_USER_PSK=%s\n' "$(openssl rand -base64 16)" | put "$d/shadowsocks.env"
+            printf 'TELEMT_SECRET=%s\n' "$(openssl rand -hex 16)" | put "$d/telemt.env"
+        fi
         # A new AmneziaWG key pair, on the address the user already has.
         if [[ -s "$d/amneziawg.env" ]]; then
             unset AWG_PRIVATE_KEY AWG_PUBLIC_KEY AWG_CLIENT_IP AWG_CLIENT_IP_V6
@@ -227,6 +260,7 @@ USER_IDS=()
 for f in "${creds[@]}"; do
     id="$(basename "$(dirname "$f")")"
     USER_IDS+=("$id")
+    is_donated "$id" && continue
     if [[ ! -s "$STATE_DIR/users/$id/shadowsocks.env" ]]; then
         printf 'SS_USER_PSK=%s\n' "$(openssl rand -base64 16)" | put "$STATE_DIR/users/$id/shadowsocks.env"
     fi
@@ -249,9 +283,20 @@ TELEMT_MAX_UNIQUE_IPS="${TELEMT_MAX_UNIQUE_IPS:-10}"
 for id in "${USER_IDS[@]}"; do
     unset USER_UUID USER_PASSWORD SS_USER_PSK TELEMT_SECRET
     source "$STATE_DIR/users/$id/credentials.env"
+    creds_valid "${USER_UUID:-}" "${USER_PASSWORD:-}" || die "credentials for $id are malformed"
+    if is_donated "$id"; then
+        # Only the protocols the owner donated: Reality in sing-box, XHTTP in Xray.
+        if donated_has "$id" reality; then
+            REALITY_USERS="$(jq -c --arg n "$id" --arg u "$USER_UUID" \
+                '. + [{name: $n, uuid: $u, flow: "xtls-rprx-vision"}]' <<< "$REALITY_USERS")"
+        fi
+        if donated_has "$id" xhttp; then
+            XRAY_USERS+=("$(jq -cn --arg i "$USER_UUID" --arg e "${id}@moav" '{id: $i, email: $e, flow: ""}')")
+        fi
+        continue
+    fi
     source "$STATE_DIR/users/$id/shadowsocks.env"
     source "$STATE_DIR/users/$id/telemt.env"
-    creds_valid "${USER_UUID:-}" "${USER_PASSWORD:-}" || die "credentials for $id are malformed"
     REALITY_USERS="$(jq -c --arg n "$id" --arg u "$USER_UUID" \
         '. + [{name: $n, uuid: $u, flow: "xtls-rprx-vision"}]' <<< "$REALITY_USERS")"
     SS_USERS="$(jq -c --arg n "$id" --arg p "$SS_USER_PSK" \
@@ -314,6 +359,7 @@ generate_amneziawg_config > /dev/null
 # new user could be handed an address that is still to be added for someone else.
 NEW_PEERS=()
 for id in "${USER_IDS[@]}"; do
+    is_donated "$id" && continue
     if [[ -s "$STATE_DIR/users/$id/amneziawg.env" ]]; then
         amneziawg_add_peer "$id" > /dev/null || die "AmneziaWG peer for $id"
     else
