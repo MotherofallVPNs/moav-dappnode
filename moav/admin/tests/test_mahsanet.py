@@ -8,6 +8,7 @@ one does; nothing touches the network or a real key.
     python3 -I moav/admin/tests/test_mahsanet.py
 """
 
+import hashlib
 import io
 import json
 import logging
@@ -367,11 +368,11 @@ class DonateTests(Base):
         calls = []
         real = donate.record
 
-        def record(row, ads=None):
+        def record(row, ads=None, prefix=None):
             calls.append(row)
             if len(calls) == 2:
                 raise OSError("disk full")
-            real(row, ads)
+            real(row, ads, prefix)
 
         donate.record = record
         self.addCleanup(setattr, donate, "record", real)
@@ -479,37 +480,26 @@ class WithdrawTests(Base):
             donate.run_withdraw(self.say(), "alice")
         self.assertEqual(r.exception.status, 404)
 
-    def test_regenerate_deletes_old_and_posts_new(self):
-        old = {r["config_id"] for r in self.ledger() if r["user"] == "mahsa-01"}
-        before = uuid_of("mahsa-01")
-        other = uuid_of("mahsa-02")
-        FAKE_CALLS.clear()
-        result = donate.run_regenerate(self.say(), "mahsa-01")
-        self.assertEqual(result["donated"], 2)
-        self.assertEqual([a[0] for a in FAKE_CALLS], ["regenerate"])
-        self.assertNotEqual(uuid_of("mahsa-01"), before)
-        self.assertEqual(uuid_of("mahsa-02"), other)
-        new = {r["config_id"] for r in self.ledger() if r["user"] == "mahsa-01"}
-        self.assertEqual(len(new), 2)
-        self.assertFalse(old & new)
-        deleted = {e["path"].split("/")[-2] for e in self.stub.log if e["method"] == "DELETE"}
-        self.assertEqual(deleted, old)
-        self.assertEqual(len(self.stub.configs), 4)
-        self.assertEqual(len(self.ledger()), 4)
+    def test_a_donated_user_is_not_regenerated(self):
+        # Regeneration would strand MahsaNet's copy of the links; the route refuses it (main.py).
+        self.assertFalse(hasattr(donate, "run_regenerate"))
 
-    def test_regenerate_with_mahsanet_down_changes_nothing(self):
-        before = uuid_of("mahsa-01")
-        self.stub.stop()
-        with self.assertRaises(donate.DonateError):
-            donate.run_regenerate(self.say(), "mahsa-01")
-        self.assertEqual(uuid_of("mahsa-01"), before)
-        self.assertEqual(len(self.ledger()), 4)
-        self.assertFalse(any(r.get("to_delete") for r in self.ledger()))
-
-    def test_regenerating_a_donated_user_with_no_configs_donates_it(self):
-        donate.drop(next(r for r in self.ledger() if r["user"] == "mahsa-01" and r["protocol"] == "reality"))
-        donate.drop(next(r for r in self.ledger() if r["user"] == "mahsa-01" and r["protocol"] == "xhttp"))
-        self.assertEqual(donate.run_regenerate(self.say(), "mahsa-01")["donated"], 2)
+    def test_the_name_prefix_goes_in_front_of_the_label(self):
+        self.assertEqual(donate.with_prefix("vless://u@h:1?x=y#MoaV-XHTTP-mahsa-01", "Lisbon_1"),
+                         "vless://u@h:1?x=y#Lisbon_1MoaV-XHTTP-mahsa-01")
+        self.assertEqual(donate.with_prefix("vless://u@h:1?x=y#label", ""), "vless://u@h:1?x=y#label")
+        self.assertEqual(donate.with_prefix("vless://u@h:1?x=y", "p"), "vless://u@h:1?x=y")  # no label: unchanged
+        made = donate.run_donate(self.say(), ["reality"], 1, "", "Casa-")["users"]
+        expected = donate.with_prefix(fake_links(made[0], ["reality"])["reality"], "Casa-")
+        self.assertTrue(expected.endswith(f"#Casa-{made[0]}-reality"))
+        # the stub keeps only the link's SHA-256: it must be that of the prefixed link
+        sent = self.stub.configs[str(max(int(k) for k in self.stub.configs))]["fingerprint"]["sha256"]
+        self.assertEqual(sent, hashlib.sha256(expected.encode()).hexdigest())
+        self.assertEqual(donate.name_prefix_used(), "Casa-")
+        self.assertEqual(donate.view()["name_prefix"], "Casa-")
+        for bad in ("a b", "x" * 41, "é", "a/b", "p#q", None):
+            with self.assertRaises(donate.DonateError, msg=bad):
+                donate.check_request(["reality"], 1, "", bad)
 
 
 class StatusTests(Base):

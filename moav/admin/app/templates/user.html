@@ -13,7 +13,7 @@
         <p class="hint">Made when you opened this page, from the server's keys and this user's credentials. Nothing is stored. Send it over a channel you would send a password on.</p>
         <p class="hint">Enabled for this user: {% for p in protocols %}<span class="tag">{{ p.name }}</span>{% endfor %}</p>
         {% if user.donated %}
-        <p class="hint"><span class="tag">MahsaNet</span> This user is donated: it has only the protocols above. Regenerate and withdraw it on the <a href="/donate">Donate page</a>, which keeps MahsaNet's copy of its configs in step.</p>
+        <p class="hint"><span class="tag">MahsaNet</span> This user is donated to MahsaNet: it has only the protocols above and is managed on the <a href="/donate">Donate page</a>.</p>
         <p><a class="btn" href="/donate">Donate page</a></p>
         {% else %}
         <p>

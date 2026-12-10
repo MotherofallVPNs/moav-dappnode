@@ -110,7 +110,7 @@ It was checked over TCP through Reality, XHTTP and AmneziaWG on the test node, a
 | Protocol toggles | **Built.** A protocol that is off has its config removed and its service idles |
 | Create (one or a batch), revoke, regenerate users; `INITIAL_USERS` raised after install; last seen from the metrics | **Built**, phase 2 |
 | Status page (enabled, configured, listening, serving, last restart per protocol; AmneziaWG peers; telemt live), password rotation, IP or host name, reachability check with UPnP and CGNAT warning | **Built**, phase 3 |
-| Donate page: configs donated to MahsaNet (Reality and XHTTP), withdraw, regenerate | **Built**, 0.5.3 |
+| Donate page: configs donated to MahsaNet (Reality and XHTTP), name prefix, withdraw | **Built**, 0.5.3 |
 
 What comes from MoaV, by checksum: its libraries (`keys.sh`, `sing-box.sh`, `xray.sh`, `amneziawg.sh`, `telemt.sh`, `moav-bundle.sh`, `bundle-readme.sh`), `generate-user.sh`, the sing-box and Xray config templates, and the stylesheet of its admin page. Its `bootstrap.sh` and `user-add.sh` are not reused: the reconcile does their work without Docker or host paths, in the same order.
 
