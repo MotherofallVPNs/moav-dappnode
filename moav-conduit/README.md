@@ -142,7 +142,7 @@ Milestone 6, package version 0.1.0 (the Ryve claim link, 0.1.1, is below). Insta
 - [x] **The exporter's series are queryable in DMS.** `moav_conduit_relayed_bytes_total{direction}`, `moav_conduit_relay_restarts_total`, `moav_conduit_last_client_timestamp_seconds`, `moav_conduit_connected_clients`, `moav_conduit_connecting_clients`, `moav_conduit_announcing`, `moav_conduit_idle_seconds`, `moav_conduit_is_live`, `moav_conduit_uptime_seconds`, `moav_conduit_max_common_clients`, `moav_conduit_bandwidth_limit_bytes_per_second`, `moav_conduit_relay_reachable`, `moav_conduit_last_poll_timestamp_seconds` and `moav_conduit_exporter_up` all return data. The relayed-bytes total matches the relay's own counter (8925 and 2612), as it should with no relay restart yet.
 - [x] **The dashboard queries real series.** Every `conduit_*` and `moav_conduit_*` series named in the dashboard's queries returns data in DMS, except the per-region byte series, which Conduit creates when the first client connects (they now exist for `US`). The two lifetime panels read `moav_conduit_relayed_bytes_total`.
 - [x] No logs of client addresses: the relay's verbose log holds no IP addresses.
-- [x] An amd64 build runs (the node is x86_64). The arm64 stage is checksummed like amd64 but was not built or run.
+- [x] Both architectures build and run: amd64 on the node, arm64 built and started natively on an Apple M2 (2026-12-10); the relay binary's arm64 asset matches its pinned SHA-256.
 
 ### 0.1.1: the Ryve claim link
 
