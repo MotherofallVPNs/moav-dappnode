@@ -146,11 +146,11 @@ How each is pinned, and how to bump one: [moav/README.md, "Pins"](../moav/README
 
 ## The relay packages
 
-Two more packages are planned as standalone installs. They donate bandwidth to a relay network; traffic does not leave from the operator's IP address, so they suit an operator who does not want to be an exit.
+Two more packages ship as standalone installs. They donate bandwidth to a relay network; traffic does not leave from the operator's IP address, so they suit an operator who does not want to be an exit.
 
 | Package | What it is | State |
 |---|---|---|
-| `moav-snowflake.public.dappnode.eth` | A [Tor Snowflake](https://moav.sh/docs/protocols/#tor-snowflake) proxy with a cumulative exporter and a dashboard. Meant to replace DappNode's own Snowflake package | Developed separately from this tree. Its docs arrive with it, in `moav-snowflake/` |
-| `moav-conduit.public.dappnode.eth` | [Psiphon Conduit](https://moav.sh/docs/protocols/#psiphon-conduit) | Not started ([ROADMAP.md](ROADMAP.md), Phase 3) |
+| `moav-snowflake.public.dappnode.eth` | A [Tor Snowflake](https://moav.sh/docs/protocols/#tor-snowflake) proxy with a cumulative exporter and a dashboard. Meant to replace DappNode's own Snowflake package | Published, v0.1.0. Docs in `moav-snowflake/` ([RELEASES.md](RELEASES.md)) |
+| `moav-conduit.public.dappnode.eth` | [Psiphon Conduit](https://moav.sh/docs/protocols/#psiphon-conduit) | Published, v1.0.0. Docs in `moav-conduit/` ([RELEASES.md](RELEASES.md)) |
 
 They are separate packages because DappNode caps a compose file at 10 KB, and because a relay is useful on its own ([DECISIONS.md](DECISIONS.md), section 11).
