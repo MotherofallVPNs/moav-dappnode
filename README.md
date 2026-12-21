@@ -6,7 +6,7 @@
 
 **MoaV on DappNode: a censorship-circumvention server and two bandwidth-donation relays, as DappNode packages.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![Packages](https://img.shields.io/badge/packages-moav%20%C2%B7%20snowflake%20%C2%B7%20conduit-8b5cf6.svg)](#the-packages)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![Packages](https://img.shields.io/badge/packages-moav%20%C2%B7%20snowflake%20%C2%B7%20conduit-8b5cf6.svg)](#the-packages) [![DAppStore](https://img.shields.io/badge/DAppStore-public.dappnode.eth-22c55e.svg)](docs/RELEASES.md)
 
 [![MoaV server](https://img.shields.io/badge/server-MoaV-ef4444.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/MoaV) [![MoaV docs](https://img.shields.io/badge/docs-moav.sh-06b6d4.svg?logo=readthedocs&logoColor=white)](https://moav.sh/docs) [![moav-client](https://img.shields.io/badge/client-moav--client-16a34a.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/moav-client) [![MoaV Deploy app](https://img.shields.io/badge/app-MoaV%20Deploy-f59e0b.svg?logo=flutter&logoColor=white)](https://github.com/MotherofallVPNs/moav-deploy-app)
 
@@ -60,9 +60,27 @@ Each package directory is a complete DappNode package: manifest, compose, Docker
 
 ## Install
 
-**From the DAppStore:** not yet. The packages are not published to a registry. See [Status](#status).
+### From the DAppStore
 
-**On a node you control (development install):** builds the images on the node and installs through DAPPMANAGER's own development path, without IPFS.
+All three packages are published to the **public DappNode registry** (`public.dappnode.eth`) on Ethereum mainnet, so any DappNode can install them from the store:
+
+1. Open the **DAppStore** on your node and switch to the **Public** tab.
+2. Search **moav** — `moav`, `moav-snowflake` and `moav-conduit` all appear. Or install by name: `moav.public.dappnode.eth` (likewise `moav-snowflake.public.dappnode.eth`, `moav-conduit.public.dappnode.eth`).
+3. Click **Get** / **Install**.
+
+**You will see an "unknown signing key" notice — this is expected.** The releases are signed, but the signing key is not yet in DAPPMANAGER's built-in trusted-keys list, so DappNode cannot vouch for it automatically and asks you to confirm. The MoaV release-signing key is:
+
+```
+0x5b655EDa7D101f98934392Cc3610BcB25b633789
+```
+
+Check that the address DappNode shows matches this before you trust it, then approve the install (DappNode remembers the choice). A change to add this key to DappNode's default trusted list is in flight; once it ships the notice goes away for everyone.
+
+Published versions, IPFS hashes and on-chain transactions are in [docs/RELEASES.md](docs/RELEASES.md); ports, settings and what the first start does are in [docs/INSTALL.md](docs/INSTALL.md).
+
+### Developer install (from source)
+
+To build and install from a checkout — for development and testing, without the DAppStore or IPFS — use `scripts/dev-install.sh`. It builds the images on the node and installs through DAPPMANAGER's own development path.
 
 ```bash
 rsync -a --delete moav-dappnode/ root@<node>:/root/moav-dappnode/
@@ -97,12 +115,14 @@ MoaV's rule is that no log, metric or label links a user to a destination. The p
 
 ## Status
 
+**Published (2026-12-21).** All three packages are live on the public DappNode registry (`public.dappnode.eth`) on Ethereum mainnet — `moav` and `moav-conduit` at v1.0.0, `moav-snowflake` at v0.1.0 — and install from the DAppStore's Public tab. Versions, IPFS hashes and transactions: [docs/RELEASES.md](docs/RELEASES.md).
+
 Verified on a test node: every protocol in `moav` passes traffic with egress isolation holding, both relays serve real brokered clients, and every exporter's series are queryable in DMS.
 
 Open, in order of weight:
 
-- **Control plane for `moav`: done** (version 0.5.0, all three phases): keys, configs, reload without Docker access, the admin password through `data-send` (and a change-password form), a UI that creates, revokes and regenerates users and gives each user's bundle with the IP or the host name, a status page per protocol, and a reachability check that warns about UPnP and CGNAT. [docs/DESIGN-control-plane.md](docs/DESIGN-control-plane.md). What remains is publishing.
-- **Publishing.** Registry name (`public.dappnode.eth` proposed), signing key, and the DAppStore listing, with DappNode. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
+- **Trusted signing key.** Installs currently show an "unknown signing key" notice: the MoaV release-signing key (`0x5b655EDa7D101f98934392Cc3610BcB25b633789`) is not yet in DAPPMANAGER's built-in trusted list. Users verify and trust it at install (see [Install](#install)); a change to add it to DappNode's defaults is in flight. [docs/ROADMAP.md](docs/ROADMAP.md), phase 4.
+- **Control plane for `moav`: done** (version 0.5.0, all three phases): keys, configs, reload without Docker access, the admin password through `data-send` (and a change-password form), a UI that creates, revokes and regenerates users and gives each user's bundle with the IP or the host name, a status page per protocol, and a reachability check that warns about UPnP and CGNAT. [docs/DESIGN-control-plane.md](docs/DESIGN-control-plane.md).
 - **UDP egress isolation through sing-box** needs a capability the `moav-singbox` service does not have; TCP is fully isolated. Decision pending: drop UDP or grant the capability. [moav/README.md](moav/README.md), "Open points".
 - **Reality is on 4443, not 443**, because DappNode's HTTPS package holds 443. The bundles carry 4443. The ports are constants of the package: a package cannot learn a remapped host port.
 
@@ -114,6 +134,8 @@ Phases and what each one delivers: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the packages are built over MoaV, service by service, and what the DappNode layer adds
 - [docs/INSTALL.md](docs/INSTALL.md): install on a node, ports, settings, update, the release path
+- [docs/RELEASES.md](docs/RELEASES.md): published versions, IPFS hashes and on-chain transactions
+- [docs/RELEASING.md](docs/RELEASING.md): how a release is built, pinned, signed and published
 - [docs/CONNECTING.md](docs/CONNECTING.md): the protocols, how a user gets a config, moav-client and other clients
 - [docs/MONITORING.md](docs/MONITORING.md): DMS wiring, every series, where Prometheus answers on a node
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is written down about users, and where
@@ -144,7 +166,7 @@ python3 -I moav-conduit/scripts/validate.py
 
 Conventions the validators enforce: every upstream artifact pinned by tag and SHA-256; host port equals container port; no bind mounts, no `container_name`, no `${VAR}` interpolation; capabilities dropped, with `NET_ADMIN` on the `moav-awg` service alone; exporters as cumulative in-container counters. To bump an upstream, change the version in the compose and the manifest, then the checksums in the Dockerfile; the validator checks that they agree.
 
-The release path is `dappnodesdk build`, which uploads to IPFS. It has been run in test mode only; see [docs/INSTALL.md](docs/INSTALL.md), "The release path".
+The release path — build with `dappnodesdk`, pin to IPFS, sign with the release key, and publish on-chain through the owner Safe — is written up in [docs/RELEASING.md](docs/RELEASING.md). Published versions, hashes and transactions: [docs/RELEASES.md](docs/RELEASES.md).
 
 ---
 

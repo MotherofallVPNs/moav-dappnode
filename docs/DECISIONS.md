@@ -89,9 +89,9 @@ Consequences to carry into the build:
 
 ## 9. Registry
 
-**Recommendation: `public.dappnode.eth`.** Proposed to DappNode, to be confirmed by them.
+**Recommendation: `public.dappnode.eth`.** Confirmed and used — all three published there on 2026-12-21 ([ROADMAP.md](ROADMAP.md), phase 4; [RELEASES.md](RELEASES.md)).
 
-- Names: `moav.public.dappnode.eth`, `moav-snowflake.public.dappnode.eth`, later `moav-conduit.public.dappnode.eth`.
+- Names: `moav.public.dappnode.eth`, `moav-snowflake.public.dappnode.eth`, `moav-conduit.public.dappnode.eth`.
 - Aliases follow: `http://moav.public.dappnode`, `moav-awg.moav.public.dappnode`, and so on.
 - We ask for our signing key to be added to the trusted list for `.public.dappnode.eth`.
 - If DappNode prefers `dnp.dappnode.eth`, we accept.
@@ -101,7 +101,7 @@ Reasoning in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md), Q1.
 ## 10. Repos and signing
 
 - Repos live under `MotherofallVPNs`.
-- Signing: a new, more secure ETH address will be created later, and we will request that it be added to DappNode's trusted list.
+- Signing: **done.** The release-signing key is the EOA `0x5b655EDa7D101f98934392Cc3610BcB25b633789`; the APM package repos are owned by a MoaV Safe. Adding the signing key to DappNode's trusted list is still pending (a one-file PR to `dappnode/DNP_DAPPMANAGER`); until it lands, installs show an "unknown signing key" notice that users clear by verifying and trusting the key.
 
 ## 11. Packaging
 
@@ -136,9 +136,9 @@ Not choices so much as constraints DappNode imposes. Details and sources in [RES
 
 ## Still open
 
-With DappNode ([ROADMAP.md](ROADMAP.md), phase 4):
+With DappNode ([ROADMAP.md](ROADMAP.md), phase 4). Registry is now confirmed (`public.dappnode.eth`, published 2026-12-21); what remains:
 
-- Registry confirmation, and adding our signing key to the trusted list.
+- Adding our signing key to the trusted list (the one-file DNP_DAPPMANAGER PR).
 - Store policy on a residential-exit proxy, and any required disclaimer wording.
 - Retiring their Snowflake package in favour of `moav-snowflake`.
 

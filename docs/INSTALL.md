@@ -2,7 +2,7 @@
 
 How the `moav` package gets onto a DappNode today, and what its settings mean.
 
-> **The package is not published.** It is in no DappNode registry and on no IPFS node, so it cannot be installed from the DAppStore. The one install path that exists is the development install below, which needs root on the node. It is meant for testing. As installed, the package sets itself up: keys, first users, configs and an admin password, with nothing written by hand ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)).
+> **This page covers the development install.** The packages are published to the public DappNode registry, so the normal way to install `moav` is from the **DAppStore → Public tab** ([repo README](../README.md#from-the-dappstore)); published versions and hashes are in [RELEASES.md](RELEASES.md). The development install below needs root on the node and builds the images there — it is the path for working on the package from a checkout. Either way the package sets itself up: keys, first users, configs and an admin password, with nothing written by hand ([ARCHITECTURE.md, "Control plane status"](ARCHITECTURE.md#control-plane-status)).
 
 ## What you need
 
@@ -132,4 +132,4 @@ To run the package on a workstation without a DappNode, see [moav/README.md, "De
 
 ## The release path
 
-`dappnodesdk build` is the release path, and it is not in use yet. It uploads to IPFS, and a node can install the result only once it can fetch that hash. `dappnodesdk` 0.3.56 was run once in its test mode (no save, no upload), before `moav-awg` was added. An upload, and an install from the hash, have not been run. The registry name and the signing key are still open with DappNode ([ROADMAP.md](ROADMAP.md), Phase 4).
+All three packages are built with `dappnodesdk`, pinned on our own IPFS node, signed with the MoaV release key, and published on-chain to `public.dappnode.eth` through the owner Safe. The full flow — build (both architectures), upload, pin, sign, propose via the Safe, and the APM one-step version rule — is in [RELEASING.md](RELEASING.md). The published versions, IPFS hashes and transactions are in [RELEASES.md](RELEASES.md).

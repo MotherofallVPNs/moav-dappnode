@@ -10,7 +10,7 @@ The phased plan from [brief.md](brief.md) section G.2, adjusted for [DECISIONS.m
 | 1 | `moav-snowflake` | Done: built, installed on a test node, relaying, in DMS |
 | 2 | `moav` domainless MVP | Services done and verified (Reality, Shadowsocks-2022, Snell, XHTTP, Telegram MTProxy, AmneziaWG, AmneziaWG over wstunnel). **Control plane built, all three phases** (0.5.0): a fresh install relays with no hand-written config, and the owner creates, revokes and regenerates users, opens their bundles, sees the status of every protocol, changes the admin password, picks IP or host name for bundles and gets a reachability warning, in the admin page ([../moav/CONTROL_PLANE.md](../moav/CONTROL_PLANE.md)) |
 | 3 | AmneziaWG, `moav-conduit`, wstunnel, Telegram MTProxy, notifications | AmneziaWG, Telegram MTProxy (`moav-telemt`) and the wstunnel server for AmneziaWG (`moav-wstunnel`) done (in `moav`), `moav-conduit` done. **Not started**: AmneziaWG-over-wstunnel client bundles (package-side), `notifications.yaml` |
-| 4 | Publish | **Not started**: registry, signing key, store listing, moav.sh docs page. Needs DappNode's answers below |
+| 4 | Publish | **Done (2026-12-21)**: all three published to `public.dappnode.eth` and live in the Public DAppStore ([RELEASES.md](RELEASES.md)). Open: the trusted-key PR to DappNode, and a moav.sh docs page |
 
 The detail of each phase follows as it was planned.
 
@@ -72,12 +72,20 @@ Build rules: full aliases for every internal call, host port equal to container 
 
 ## Phase 4: publish
 
-- Registry: `public.dappnode.eth` proposed; confirm with DappNode.
-- Signing key: new ETH address, with a request to add it to DappNode's trusted list.
-- Store listing, and DappNode retiring or redirecting their Snowflake package.
-- Docs page on moav.sh.
+**Done, 2026-12-21.** All three packages are published to the public registrar `public.dappnode.eth` on Ethereum mainnet and appear automatically in the Public DAppStore. Versions, IPFS hashes and transactions are in [RELEASES.md](RELEASES.md); the publish flow is in [RELEASING.md](RELEASING.md).
 
-Needs DappNode's answers on three things: whether our signing key can join the trusted list for `public.dappnode.eth` (or whether they prefer `dnp.dappnode.eth`); whether a circumvention proxy that exits from the operator's residential IP is acceptable in the DAppStore, and any disclaimer wording they require; and whether they will retire or redirect `snowflake.public.dappnode.eth` once `moav-snowflake` is published. Our findings about their platform, which they may correct, are in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md).
+- **Registry: `public.dappnode.eth`.** Confirmed and used. The package repos (APM) are owned by a MoaV Safe; publishing goes through the Safe's owners.
+- **Signing key.** Releases are signed by the canonical EOA `0x5b655EDa7D101f98934392Cc3610BcB25b633789`. Installs show an "unknown signing key" notice until that key is in DAPPMANAGER's built-in trusted list — a one-file PR to `dappnode/DNP_DAPPMANAGER` (`packages/params/src/params.ts`) adding the key scoped to `.public.dappnode.eth`. Until it lands, users verify and trust the key at install.
+- **Store listing.** Automatic: the Public DAppStore enumerates packages from the public-registry subgraph — no directory PR, no content review.
+
+Still open with DappNode:
+
+- The trusted-key PR (above), so installs show no warning.
+- Store policy on a residential-exit proxy, and any disclaimer wording they require (our `disclaimer.md` and `getting-started.md` already surface it).
+- DappNode retiring or redirecting `snowflake.public.dappnode.eth` in favour of `moav-snowflake`.
+- A docs page on moav.sh.
+
+Our findings about their platform, which they may correct, are in [RESEARCH-ANSWERS.md](RESEARCH-ANSWERS.md).
 
 ## Later: domain mode (separate design)
 
