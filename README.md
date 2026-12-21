@@ -6,7 +6,7 @@
 
 **MoaV on DappNode: a censorship-circumvention server and two bandwidth-donation relays, as DappNode packages.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![Packages](https://img.shields.io/badge/packages-moav%20%C2%B7%20snowflake%20%C2%B7%20conduit-8b5cf6.svg)](#the-packages) [![DAppStore](https://img.shields.io/badge/DAppStore-public.dappnode.eth-22c55e.svg)](docs/RELEASES.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE) [![DappNode](https://img.shields.io/badge/DappNode-packages-0a84ff.svg)](https://dappnode.com) [![moav](https://img.shields.io/badge/DAppStore-moav-22c55e.svg)](https://dappnode.github.io/explorer/#/repo/0x815894fc4a48931d555918e019cdc78a2c23b013) [![moav-snowflake](https://img.shields.io/badge/DAppStore-moav--snowflake-22c55e.svg)](https://dappnode.github.io/explorer/#/repo/0x42680cabe90b5bad756d95323e290a766f19202a) [![moav-conduit](https://img.shields.io/badge/DAppStore-moav--conduit-22c55e.svg)](https://dappnode.github.io/explorer/#/repo/0x7968a6831a24b79c11175a0b77b31d537596b3a4)
 
 [![MoaV server](https://img.shields.io/badge/server-MoaV-ef4444.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/MoaV) [![MoaV docs](https://img.shields.io/badge/docs-moav.sh-06b6d4.svg?logo=readthedocs&logoColor=white)](https://moav.sh/docs) [![moav-client](https://img.shields.io/badge/client-moav--client-16a34a.svg?logo=github&logoColor=white)](https://github.com/MotherofallVPNs/moav-client) [![MoaV Deploy app](https://img.shields.io/badge/app-MoaV%20Deploy-f59e0b.svg?logo=flutter&logoColor=white)](https://github.com/MotherofallVPNs/moav-deploy-app)
 
